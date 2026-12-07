@@ -470,8 +470,11 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 	int port = config_get_int(cfg, "dns", "port", DNS_PROXY_PORT);
 	int timeout = config_get_int(cfg, "doh", "timeout", 4);
 	int workers = config_get_int(cfg, "dns", "workers", 4);
-	const char *auth = config_get(cfg, "doh", "endpoint", "");
+	const char *auth;
 	const char *patterns;
+	/* ★ worker 在整个 daemon 生命周期引用 auth，必须指向长生命周期存储：
+	   函数静态 buffer（本函数只调用一次），不能指向栈上临时数组。 */
+	static char s_auth_buf[4096];   /* doh_query_any 内部上限 MAX_ENDPOINTS*256 < 4096 */
 	struct sockaddr_in addr;
 	worker_ctx_t *ctxs = NULL;
 	pthread_t tids[DNS_WORKERS];
@@ -491,6 +494,19 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 			log_msg("警告：未配置 managed_domain，使用内置默认：%s", DEFAULT_MANAGED_DOMAINS);
 	}
 	patterns = config_managed_domains(cfg);
+
+	/* ★ 核心 bug 修复：resolve 命令对空端点有兜底，daemon 曾直接把空串传给
+	   worker，cached_resolve 里 `if (!eps || !*eps) return -1` 导致所有查询
+	   SERVFAIL——表现为「resolve 成功但 nslookup SERVFAIL」。旧配置缺
+	   doh.endpoint 或 LuCI 保存后为空都会触发。这里与 resolve 统一兜底。 */
+	{
+		const char *raw = config_get(cfg, "doh", "endpoint", "");
+		if (!raw || !*raw)
+			log_msg("警告：未配置 doh.endpoint，使用内置默认：%s", DEFAULT_DOH_ENDPOINT);
+		snprintf(s_auth_buf, sizeof(s_auth_buf), "%s",
+		         (raw && *raw) ? raw : DEFAULT_DOH_ENDPOINT);
+		auth = s_auth_buf;
+	}
 
 	if (lock < 0) {
 		lock = acquire_lock(DAEMON_LOCK_PATH);

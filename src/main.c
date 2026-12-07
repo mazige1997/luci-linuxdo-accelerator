@@ -25,7 +25,7 @@ static void collect_endpoints(const config_t *cfg, const char *domain,
 	(void)domain;
 	out[0] = '\0';
 	if (auth && *auth) snprintf(out, outsz, "%s", auth);
-	if (!out[0]) snprintf(out, outsz, "%s", "https://aaa.ddd.oaifree.com/query-dns");
+	if (!out[0]) snprintf(out, outsz, "%s", DEFAULT_DOH_ENDPOINT);
 }
 
 int cmd_status(const config_t *cfg)

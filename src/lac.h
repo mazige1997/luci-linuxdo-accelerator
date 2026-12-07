@@ -50,6 +50,11 @@
    本项目只加速 linux.do 家族，回退到内置默认而非放行全部域名。 */
 #define DEFAULT_MANAGED_DOMAINS "linux.do *.linux.do idcflare.com *.idcflare.com"
 
+/* ★ DoH 端点为空时的兜底（旧配置缺 endpoint 时）：resolve 命令与 daemon
+   worker 必须共用同一默认值，否则出现「resolve 成功但代理 SERVFAIL」的
+   不一致——daemon 曾漏掉兜底，把空串传给 worker 导致全部解析失败。 */
+#define DEFAULT_DOH_ENDPOINT "https://aaa.ddd.oaifree.com/query-dns"
+
 /* DNS 代理缓存容量与上限（参考 Rust 版按 (host,type) 缓存 + TTL） */
 #define DNS_CACHE_SLOTS 256
 #define DNS_MAX_NAME    192

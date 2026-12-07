@@ -47,6 +47,7 @@ ensure main.enabled 0
 ensure main.log_path /tmp/linuxdo-accelerator.log
 ensure main.log_days 3
 ensure doh.timeout 4
+ensure_list doh.endpoint 'https://aaa.ddd.oaifree.com/query-dns'
 ensure dns.listen 127.0.0.1
 ensure dns.port 5353
 ensure dns.workers 4
