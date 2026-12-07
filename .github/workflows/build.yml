@@ -1,0 +1,181 @@
+name: Build luci-linuxdo-accelerator
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '手动指定 Release 标签（留空则用 v<时间戳>）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    env:
+      # ImmortalWrt 24.10.6 / mediatek-filogic，南大镜像真实文件（已实测）
+      SDK_URL: https://mirror.nju.edu.cn/immortalwrt/releases/24.10.6/targets/mediatek/filogic/immortalwrt-sdk-24.10.6-mediatek-filogic_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+      SDK_SHA256: 8b4340a9b7e8802a7ffa6feb99604a27025cf702baeab052b931f1bfa6a9f638
+      TOOLCHAIN_URL: https://mirror.nju.edu.cn/immortalwrt/releases/24.10.6/targets/mediatek/filogic/immortalwrt-toolchain-24.10.6-mediatek-filogic_gcc-13.3.0_musl.Linux-x86_64.tar.zst
+      TOOLCHAIN_SHA256: 6e10ba39c68828675a42dc59982af50bd2eee0511202b5411ce1a7815b25758f
+      PKG_NAME: luci-linuxdo-accelerator
+      SDK_DIR: sdk
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ccache curl file \
+            gawk gettext git libncurses-dev python3 python3-pip \
+            rsync unzip wget zlib1g-dev zstd
+
+      # ---------- 获取 SDK（校验 SHA256，失败自动重试） ----------
+      - name: Download SDK
+        run: |
+          set -e
+          for i in 1 2 3; do
+            if curl -fsSL --retry 3 --retry-delay 3 -o sdk.tar.zst "$SDK_URL"; then
+              break
+            fi
+            [ "$i" -eq 3 ] && { echo "SDK 下载失败" >&2; exit 1; }
+            sleep 5
+          done
+          echo "$SDK_SHA256  sdk.tar.zst" | sha256sum -c -
+
+      - name: Extract SDK
+        run: |
+          set -e
+          mkdir -p "$SDK_DIR"
+          tar --zstd -xf sdk.tar.zst -C "$SDK_DIR" --strip-components=1
+          echo "SDK 目录内容："
+          ls -1 "$SDK_DIR" | head -20
+
+      # SDK 自带匹配的工具链；仅检测到缺失时才用镜像站独立 toolchain 补齐
+      - name: Ensure toolchain (only if missing)
+        run: |
+          set -e
+          if ls "$SDK_DIR"/staging_dir/toolchain-* >/dev/null 2>&1; then
+            echo "SDK 已自带 toolchain，跳过单独下载"
+            exit 0
+          fi
+          curl -fsSL --retry 3 --retry-delay 3 -o toolchain.tar.zst "$TOOLCHAIN_URL"
+          echo "$TOOLCHAIN_SHA256  toolchain.tar.zst" | sha256sum -c -
+          mkdir -p toolchain && tar --zstd -xf toolchain.tar.zst -C toolchain --strip-components=1
+          rsync -a toolchain/ "$SDK_DIR"/
+          ls -1 "$SDK_DIR"/staging_dir/toolchain-* >/dev/null
+
+      - name: Init feeds
+        run: |
+          set -e
+          cd "$SDK_DIR"
+          ./scripts/feeds update -a
+          test -f feeds/luci/luci.mk || { echo "luci.mk 缺失" >&2; exit 1; }
+
+      # ---------- 把插件源码放进 SDK 的 package/ ----------
+      # Windows 本地 git 索引可能丢失执行位；在 CI 侧显式 chmod，避免
+      # opkg 安装时报 /etc/init.d/linuxdo-accelerator: Permission denied
+      - name: Install package source
+        run: |
+          set -e
+          chmod +x root/etc/init.d/linuxdo-accelerator
+          chmod +x root/etc/uci-defaults/99-linuxdo-accelerator-migrate
+          mkdir -p "$SDK_DIR/package/$PKG_NAME"
+          rsync -a --exclude '.git' --exclude '.github' \
+            --exclude 'sdk' --exclude '*.tar.zst' \
+            ./ "$SDK_DIR/package/$PKG_NAME/"
+          echo "源码已就位："
+          ls -1 "$SDK_DIR/package/$PKG_NAME"
+
+      # ---------- 配置 ----------
+      # SDK 解压后不带 .config，必须先 make defconfig，否则 toplevel.mk
+      # 会调交互式 menuconfig（CI 无终端 -> 失败）。
+      # 只 ./scripts/feeds install 目标包：feeds install -a 会触发全量编译。
+      - name: Configure buildroot
+        run: |
+          set -e
+          cd "$SDK_DIR"
+          make defconfig
+          ./scripts/feeds install "$PKG_NAME"
+
+      - name: Build package
+        id: build
+        run: |
+          set -e
+          cd "$SDK_DIR"
+          make package/$PKG_NAME/compile -j$(nproc) V=s 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          echo "编译日志末尾："
+          tail -n 30 "$GITHUB_WORKSPACE/build.log"
+
+      - name: Collect ipk
+        id: collect
+        run: |
+          set -e
+          mkdir -p artifacts
+          find "$SDK_DIR/bin" -type f -name "${PKG_NAME}*.ipk" -print -exec cp {} artifacts/ \;
+          count=$(find artifacts -type f -name '*.ipk' | wc -l)
+          if [ "$count" -eq 0 ]; then
+            echo "未找到编译产物 ipk" >&2
+            echo "----- build.log tail -----" >&2
+            tail -n 60 "$GITHUB_WORKSPACE/build.log" >&2 || true
+            exit 1
+          fi
+          echo "ipk_count=$count" >> "$GITHUB_OUTPUT"
+          echo "----- 产物 -----"
+          ls -lh artifacts/
+          sha256sum artifacts/*.ipk
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Upload ipk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipk-mediatek-filogic
+          path: artifacts/*.ipk
+          if-no-files-found: error
+
+      - name: Resolve release tag
+        id: rel
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -e
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v$(date -u +%Y%m%d%H%M%S)"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release tag: $TAG"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: ${{ steps.rel.outputs.tag }}
+          files: artifacts/*.ipk
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,135 @@
+<%-
+local sys  = require "luci.sys"
+local disp = require "luci.dispatcher"
+local uci  = require "luci.model.uci".cursor()
+
+local log_path = uci:get("linuxdo-accelerator", "main", "log_path") or "/tmp/linuxdo-accelerator.log"
+local days     = uci:get("linuxdo-accelerator", "main", "log_days") or "3"
+
+local function esc(s)
+	return (s or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+end
+
+local lines = {}
+local f = io.open(log_path, "r")
+if f then
+	for line in f:lines() do lines[#lines + 1] = line end
+	f:close()
+end
+local total = #lines
+local first = math.max(1, total - 499)
+
+local function classify(body)
+	if body:find("失败") or body:find("错误") or body:find("超时") or body:find("不通") or body:find("error") then
+		return "ld-warn"
+	elseif body:find("完成") or body:find("成功") or body:find("可达") then
+		return "ld-ok"
+	end
+	return "ld-info"
+end
+
+local rows = {}
+for i = first, total do
+	local t, body = lines[i]:match("^%[([^%]]+)%]%s*(.*)$")
+	if not t then body = lines[i] end
+	rows[#rows + 1] = { no = i, time = t, body = body, cls = classify(body) }
+end
+
+local clear_url  = disp.build_url("admin", "services", "linuxdo", "clearlog")
+local status_url = disp.build_url("admin", "services", "linuxdo", "status")
+-%>
+
+<style>
+.ld-page { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+.ld-card { background: #fff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+.ld-hero { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.ld-metric { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px; padding: 10px 12px; }
+.ld-k { font-size: 11px; color: #64748b; }
+.ld-v { font-size: 13px; color: #0f172a; margin-top: 4px; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.ld-title { font-size: 14px; font-weight: 700; color: #1f2937; margin-bottom: 12px; }
+.ld-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.ld-actions .btn { border-radius: 6px; padding: 6px 14px; font-size: 13px; }
+.ld-toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.ld-input { border: 1px solid #d6dce5; border-radius: 6px; padding: 5px 10px; font-size: 13px; min-width: 180px; flex: 1; }
+.ld-check { font-size: 13px; color: #475569; white-space: nowrap; }
+.ld-count { font-size: 12px; color: #9ca3af; white-space: nowrap; }
+.ld-log { max-height: 520px; overflow: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; border-radius: 8px; }
+.ld-line { padding: 3px 8px; border-radius: 4px; overflow-wrap: anywhere; word-break: break-all; display: flex; gap: 8px; }
+.ld-line:nth-child(even) { background: #f8fafc; }
+.ld-no { color: #b6c0cc; flex: 0 0 44px; text-align: right; user-select: none; }
+.ld-time { color: #64748b; flex: 0 0 auto; }
+.ld-msg { flex: 1; min-width: 0; }
+.ld-msg.ld-info { color: #334155; }
+.ld-msg.ld-ok   { color: #16794a; }
+.ld-msg.ld-warn { color: #b42318; }
+.ld-empty { color: #9ca3af; font-style: italic; padding: 12px 8px; }
+@media (max-width: 640px) {
+	.ld-hero { grid-template-columns: repeat(2, 1fr); }
+	.ld-no { display: none; }
+}
+</style>
+
+<div class="ld-page">
+	<div class="ld-card">
+		<div class="ld-title"><%=translate("日志信息")%></div>
+		<div class="ld-hero">
+			<div class="ld-metric">
+				<div class="ld-k"><%=translate("日志文件")%></div>
+				<div class="ld-v"><%=esc(log_path)%></div>
+			</div>
+			<div class="ld-metric">
+				<div class="ld-k"><%=translate("保留天数")%></div>
+				<div class="ld-v"><%=esc(days)%> <%=translate("天")%></div>
+			</div>
+			<div class="ld-metric">
+				<div class="ld-k"><%=translate("当前显示")%></div>
+				<div class="ld-v"><%=translate("最近 %d 行 / 共 %d 行"):format(#rows, total)%></div>
+			</div>
+		</div>
+		<div class="ld-actions">
+			<button class="btn" onclick="location.reload()"><%=translate("刷新")%></button>
+			<button class="btn" onclick="if (confirm('<%=translate("确定清空全部日志？")%>')) { fetch('<%=clear_url%>').then(function(r){return r.json()}).then(function(){location.reload()}) }"><%=translate("清空日志")%></button>
+			<a class="btn" href="<%=status_url%>"><%=translate("运行状态")%></a>
+		</div>
+	</div>
+
+	<div class="ld-card">
+		<div class="ld-title"><%=translate("运行日志")%></div>
+		<div class="ld-toolbar">
+			<input type="text" id="ldFilter" class="ld-input" placeholder="<%=translate("过滤关键词…")%>" oninput="ldFilterLog()">
+			<label class="ld-check"><input type="checkbox" id="ldOnlyWarn" onchange="ldFilterLog()"> <%=translate("只看异常")%></label>
+			<span class="ld-count"><%=translate("显示")%> <span id="ldShown"><%=#rows%></span> / <%=#rows%></span>
+		</div>
+		<div class="ld-log" id="ldLog">
+		<% for _, r in ipairs(rows) do %>
+			<div class="ld-line <%=r.cls == "ld-warn" and "ld-warn-line" or ""%>">
+				<span class="ld-no"><%=r.no%></span>
+				<% if r.time then %><span class="ld-time"><%=esc(r.time)%></span><% end %>
+				<span class="ld-msg <%=r.cls%>"><%=esc(r.body)%></span>
+			</div>
+		<% end %>
+		<% if #rows == 0 then %><div class="ld-empty"><%=translate("（暂无日志）")%></div><% end %>
+		</div>
+	</div>
+</div>
+
+<script type="text/javascript">
+function ldFilterLog() {
+	var input = document.getElementById('ldFilter');
+	var onlyWarn = document.getElementById('ldOnlyWarn');
+	var q = input ? input.value.toLowerCase() : '';
+	var warnOnly = onlyWarn ? onlyWarn.checked : false;
+	var rows = document.querySelectorAll('#ldLog .ld-line');
+	var shown = 0;
+	for (var i = 0; i < rows.length; i++) {
+		var row = rows[i];
+		var match = row.textContent.toLowerCase().indexOf(q) >= 0;
+		var isWarn = row.className.indexOf('ld-warn-line') >= 0;
+		var visible = match && (!warnOnly || isWarn);
+		row.style.display = visible ? '' : 'none';
+		if (visible) shown++;
+	}
+	var counter = document.getElementById('ldShown');
+	if (counter) counter.textContent = shown;
+}
+</script>

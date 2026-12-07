@@ -1,0 +1,44 @@
+config general 'main'
+	option enabled '0'
+	option mode 'both'
+	option interval '120'
+	option check_interval '5'
+	option start_delay '10'
+	option reload_dnsmasq '1'
+	option log_path '/tmp/linuxdo-accelerator.log'
+	option log_days '3'
+
+config doh 'doh'
+	# 权威端点：linux.do / idcflare 家族只能用它。doh.pub / alidns 对
+	# 这些域名实测返回 Facebook 污染 IP（157.240.3.50 / 31.13.85.169）。
+	list endpoint 'https://aaa.ddd.oaifree.com/query-dns'
+	# GitHub 专用端点：可用国内 DoH 拿到更快的 Azure IP；只对 GitHub 域名生效。
+	list github_endpoint 'https://doh.pub/dns-query'
+	list github_endpoint 'https://dns.alidns.com/dns-query'
+	option timeout '4'
+	option samples '2'
+	option max_candidates '8'
+	option ech_fallback 'jsdelivr.com'
+
+config dns 'dns'
+	# 工作模式：
+	#   proxy = DNS 代理接管（推荐；返回 A/AAAA/HTTPS 含 ECH，客户端自行完成握手）
+	#   hosts = 传统 hosts 写入（客户端需自行支持 ECH，only DNS 正确性）
+	option mode 'proxy'
+	option listen '127.0.0.1'
+	option port '5353'
+	option prefer_ipv6 '0'
+	# 并发 worker 数（1~8）。DoH 未命中时每个查询会 fork curl，单线程会串行阻塞；
+	# 多 worker 让并发查询并行处理。内存紧张的设备可降到 1。
+	option workers '4'
+	# 只接管这些域名：支持 '*.domain' 通配。其余域名完全不碰。
+	list managed_domain 'linux.do'
+	list managed_domain '*.linux.do'
+	list managed_domain 'idcflare.com'
+	list managed_domain '*.idcflare.com'
+
+config hosts 'hosts'
+	option path '/etc/hosts'
+	option backup '1'
+	option entries '2'
+	option domains 'linux.do connect.linux.do go.linux.do lottery.linux.do webmail.linux.do nav.linux.do wiki.linux.do cdk.linux.do rate.linux.do check.linux.do hub.linux.do 2048.linux.do status.linux.do idcflare.com connect.idcflare.com github.com api.github.com codeload.github.com gist.github.com uploads.github.com alive.github.com live.github.com central.github.com collector.github.com githubstatus.com api.githubcopilot.com ghcr.io npm.pkg.github.com maven.pkg.github.com nuget.pkg.github.com rubygems.pkg.github.com githubassets.com github.githubassets.com githubusercontent.com avatars.githubusercontent.com objects.githubusercontent.com camo.githubusercontent.com raw.githubusercontent.com user-images.githubusercontent.com private-user-images.githubusercontent.com media.githubusercontent.com render.githubusercontent.com desktop.githubusercontent.com cloud.githubusercontent.com gist.githubusercontent.com marketplace.githubusercontent.com github-registry-files.githubusercontent.com pkg-containers.githubusercontent.com copilot-proxy.githubusercontent.com'

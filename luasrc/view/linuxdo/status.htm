@@ -1,0 +1,144 @@
+<%-
+local sys  = require "luci.sys"
+local disp = require "luci.dispatcher"
+local uci  = require "luci.model.uci".cursor()
+
+local hosts_path = uci:get("linuxdo-accelerator", "hosts", "path") or uci:get("linuxdo-accelerator", "main", "path") or "/etc/hosts"
+local log_path   = uci:get("linuxdo-accelerator", "main", "log_path") or "/tmp/linuxdo-accelerator.log"
+
+local function esc(s)
+	return (s or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+end
+
+local lines = {}
+local lf = io.open(log_path, "r")
+if lf then
+	for line in lf:lines() do lines[#lines + 1] = line end
+	lf:close()
+end
+local recent = {}
+for i = math.max(1, #lines - 49), #lines do
+	recent[#recent + 1] = lines[i]
+end
+
+local hosts = sys.exec("sed -n '/^# >>> linuxdo accelerator >>>/,/^# <<< linuxdo accelerator <<</p' " .. hosts_path .. " 2>/dev/null") or ""
+local state = sys.exec("/usr/sbin/linuxdo-accelerator status 2>/dev/null") or ""
+local dns_state = sys.exec("/usr/sbin/linuxdo-accelerator dnsinfo 2>/dev/null") or ""
+local running = (state:match("running=(%d)") == "1")
+
+local metrics = {}
+for k, v in state:gmatch("([%w_]+)=([^\r\n]*)") do metrics[k] = v end
+for k, v in dns_state:gmatch("([%w_]+)=([^\r\n]*)") do metrics[k] = v end
+
+-- 缓存命中率：命中 / (命中 + 未命中)
+local hits = tonumber(metrics.dns_cache_hits or "0") or 0
+local misses = tonumber(metrics.dns_cache_misses or "0") or 0
+local hit_rate = (hits + misses > 0) and string.format("%.1f%%", hits * 100 / (hits + misses)) or "-"
+metrics.cache_hit_rate = hit_rate
+
+local is_proxy = (metrics.dns_mode == "proxy")
+
+local function classify(body)
+	if body:find("失败") or body:find("错误") or body:find("超时") or body:find("不通") then
+		return "ld-warn"
+	elseif body:find("完成") or body:find("成功") or body:find("已写入") or body:find("可达") then
+		return "ld-ok"
+	end
+	return "ld-info"
+end
+
+local probe_url = disp.build_url("admin", "services", "linuxdo", "probe")
+local cfg_url   = disp.build_url("admin", "services", "linuxdo", "config")
+local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
+-%>
+<meta http-equiv="refresh" content="60">
+
+<style>
+.ld-page { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+.ld-hero { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.ld-card { background: #fff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+.ld-hero .ld-card { flex: 1; min-width: 200px; margin-bottom: 0; }
+.ld-label { font-size: 12px; color: #6b7280; margin-bottom: 8px; letter-spacing: .3px; }
+.ld-value { font-size: 15px; font-weight: 600; color: #111827; word-break: break-all; }
+.ld-badge { display: inline-block; padding: 5px 14px; border-radius: 999px; font-weight: 600; font-size: 14px; }
+.ld-badge.ld-ok  { background: #e7f7ee; color: #16794a; }
+.ld-badge.ld-off { background: #fdecea; color: #b42318; }
+.ld-title { font-size: 14px; font-weight: 700; color: #1f2937; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; }
+.ld-sub { font-weight: 400; font-size: 12px; color: #9ca3af; }
+.ld-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.ld-metric { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px; padding: 10px 12px; }
+.ld-k { font-size: 11px; color: #64748b; }
+.ld-v { font-size: 12px; color: #0f172a; margin-top: 4px; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.ld-code { background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 14px; margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; max-height: 320px; overflow: auto; }
+.ld-log { max-height: 380px; overflow: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; border-radius: 8px; }
+.ld-line { padding: 3px 8px; border-radius: 4px; overflow-wrap: anywhere; word-break: break-all; }
+.ld-line:nth-child(even) { background: #f8fafc; }
+.ld-time { color: #64748b; margin-right: 8px; }
+.ld-msg.ld-info { color: #334155; }
+.ld-msg.ld-ok   { color: #16794a; }
+.ld-msg.ld-warn { color: #b42318; }
+.ld-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.ld-actions .btn { border-radius: 6px; padding: 6px 14px; font-size: 13px; }
+.ld-empty { color: #9ca3af; font-style: italic; }
+@media (max-width: 640px) {
+	.ld-hero { flex-direction: column; }
+	.ld-metrics { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+
+<div class="ld-page">
+	<div class="ld-actions">
+		<button class="btn" onclick="fetch('<%=probe_url%>').then(function(r){return r.json()}).then(function(){alert('<%=translate("已触发解析，几秒后刷新页面")%>')})"><%=translate("立即解析")%></button>
+		<a class="btn" href="<%=log_url%>"><%=translate("查看/清空日志")%></a>
+		<a class="btn" href="<%=cfg_url%>"><%=translate("返回配置")%></a>
+	</div>
+
+	<div class="ld-hero">
+		<div class="ld-card">
+			<div class="ld-label"><%=translate("服务状态")%></div>
+			<span class="ld-badge <%=running and "ld-ok" or "ld-off" %>"><%=running and translate("运行中") or translate("未运行")%></span>
+		</div>
+		<div class="ld-card">
+			<div class="ld-label"><%=translate("工作模式")%></div>
+			<div class="ld-value"><%=is_proxy and translate("DNS 代理接管") or translate("hosts 写入")%></div>
+		</div>
+		<div class="ld-card">
+			<div class="ld-label"><%=translate("缓存命中率")%></div>
+			<div class="ld-value"><%=esc(hit_rate)%></div>
+		</div>
+		<div class="ld-card">
+			<div class="ld-label"><%=translate("最近一次解析")%></div>
+			<div class="ld-value"><%=esc(metrics.last or "-")%></div>
+		</div>
+	</div>
+
+	<div class="ld-card">
+		<div class="ld-title"><%=translate("运行指标")%></div>
+		<div class="ld-metrics">
+		<% for _, k in ipairs({ "enabled", "running", "dns_mode", "dns_listen", "dns_port", "dns_prefer_ipv6", "dns_workers", "managed_domain", "dns_cache_hits", "dns_cache_misses", "dns_cache_negative", "dns_cache_entries", "cache_hit_rate", "last", "checked", "domains", "hosts_path", "log_path", "interval", "check_interval", "doh_endpoint", "doh_github_endpoint" }) do %>
+			<div class="ld-metric">
+				<div class="ld-k"><%=k%></div>
+				<div class="ld-v"><%=esc(metrics[k] or "-")%></div>
+			</div>
+		<% end %>
+		</div>
+	</div>
+
+	<div class="ld-card">
+		<div class="ld-title"><%=translate("当前 hosts 记录块")%></div>
+		<pre class="ld-code"><%=hosts ~= "" and esc(hosts) or translate("（尚未写入）")%></pre>
+	</div>
+
+	<div class="ld-card">
+		<div class="ld-title"><%=translate("运行日志")%> <span class="ld-sub"><%=translate("最近 %d 行"):format(#recent)%></span></div>
+		<div class="ld-log">
+		<% for _, line in ipairs(recent) do
+			local t, body = line:match("^%[([^%]]+)%]%s*(.*)$")
+			if not t then body = line end
+		%>
+			<div class="ld-line"><% if t then %><span class="ld-time"><%=esc(t)%></span><% end %><span class="ld-msg <%=classify(body)%>"><%=esc(body)%></span></div>
+		<% end %>
+		<% if #recent == 0 then %><div class="ld-empty"><%=translate("（暂无日志）")%></div><% end %>
+		</div>
+	</div>
+</div>
