@@ -12,7 +12,6 @@ config doh 'doh'
 config dns 'dns'
 	option listen '127.0.0.1'
 	option port '5353'
-	option prefer_ipv6 '0'
 	# 并发 worker 数（1~8）。DoH 未命中时每个查询会 fork curl，单线程会串行阻塞；
 	# 多 worker 让并发查询并行处理。内存紧张的设备可降到 1。
 	option workers '4'

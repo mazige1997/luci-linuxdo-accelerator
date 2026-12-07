@@ -72,16 +72,18 @@ int cmd_resolve(const config_t *cfg, int argc, char **argv)
 		ip_list_t ips;
 		size_t q = 0;
 		uint8_t query[512];
-		int rc;
+		int qrc;   /* ★ 原实现在此重声明 int rc 遮蔽外层，导致末尾 return rc
+		              永远返回外层初值 0：全域名解析失败也报成功。
+		              内层改名 qrc，外层 rc 仅作"是否有失败"累加。 */
 		memset(&ips, 0, sizeof(ips));
 		collect_endpoints(cfg, argv[i], eps, sizeof(eps));
 		if (dns_build_query(argv[i], 1, query, sizeof(query), &q) != 0) continue;
 		/* ★ 端点全失败返回 -1：原实现先转 size_t 再判 >0，-1 变成 SIZE_MAX
 		   恒为真，把 SIZE_MAX 当报文长度交给解析器，边界检查全部失效可越界读。
 		   必须先按有符号判断，再转换。 */
-		rc = doh_query_any(eps, argv[i], 1, resp, RESP_BUF_SZ,
-		                   config_get_int(cfg, "doh", "timeout", 4), used, sizeof(used));
-		if (rc > 0) dns_parse_addresses(resp, (size_t)rc, &ips);
+		qrc = doh_query_any(eps, argv[i], 1, resp, RESP_BUF_SZ,
+		                    config_get_int(cfg, "doh", "timeout", 4), used, sizeof(used));
+		if (qrc > 0) dns_parse_addresses(resp, (size_t)qrc, &ips);
 		printf("%s:", argv[i]);
 		if (ips.n == 0) printf(" <解析失败>");
 		else {
@@ -123,7 +125,6 @@ void cmd_dnsinfo(const config_t *cfg)
 	printf("dns_mode=proxy\n");
 	printf("dns_listen=%s\n", config_get(cfg, "dns", "listen", "127.0.0.1"));
 	printf("dns_port=%d\n", config_get_int(cfg, "dns", "port", DNS_PROXY_PORT));
-	printf("dns_prefer_ipv6=%d\n", config_get_bool(cfg, "dns", "prefer_ipv6", 0));
 	printf("dns_workers=%d\n", config_get_int(cfg, "dns", "workers", 4));
 	printf("managed_domains=%s\n", config_get(cfg, "dns", "managed_domain", ""));
 	printf("dns_cache_hits=%llu\n", (unsigned long long)dns_cache_hits());

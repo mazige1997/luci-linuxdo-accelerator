@@ -108,7 +108,7 @@ local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
 	<div class="ld-card">
 		<div class="ld-title"><%=translate("运行指标")%></div>
 		<div class="ld-metrics">
-		<% for _, k in ipairs({ "enabled", "running", "dns_mode", "dns_listen", "dns_port", "dns_prefer_ipv6", "dns_workers", "managed_domains", "dns_cache_hits", "dns_cache_misses", "dns_cache_negative", "dns_cache_entries", "cache_hit_rate", "log_path", "doh_endpoint" }) do %>
+		<% for _, k in ipairs({ "enabled", "running", "dns_mode", "dns_listen", "dns_port", "dns_workers", "managed_domains", "dns_cache_hits", "dns_cache_misses", "dns_cache_negative", "dns_cache_entries", "cache_hit_rate", "log_path", "doh_endpoint" }) do %>
 			<div class="ld-metric">
 				<div class="ld-k"><%=k%></div>
 				<div class="ld-v"><%=esc(metrics[k] or "-")%></div>

@@ -34,7 +34,6 @@ ensure main.log_days 3
 ensure doh.timeout 4
 ensure dns.listen 127.0.0.1
 ensure dns.port 5353
-ensure dns.prefer_ipv6 0
 ensure dns.workers 4
 
 [ "$changed" -eq 1 ] && uci commit linuxdo-accelerator >/dev/null 2>&1

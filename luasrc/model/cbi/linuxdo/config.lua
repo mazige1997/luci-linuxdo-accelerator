@@ -48,11 +48,6 @@ dport.datatype = "port"
 dport.default = "5353"
 dport.description = translate("不占用 dnsmasq 的 53 端口；由 dnsmasq 条件转发到此端口")
 
-ipv6 = n:option(Flag, "prefer_ipv6", translate("优先返回 AAAA 记录"))
-ipv6.rmempty = false
-ipv6.default = "0"
-ipv6.description = translate("仅在有可用 IPv6 网络时开启；开启后 DNS 代理会优先返回 IPv6 地址")
-
 workers = n:option(ListValue, "workers", translate("并发 worker 数"))
 workers:value("1", "1（内存最省，查询串行）")
 workers:value("2", "2")

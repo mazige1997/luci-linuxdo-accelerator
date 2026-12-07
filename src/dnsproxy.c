@@ -117,24 +117,34 @@ static uint32_t hash_key(const char *name, uint16_t type)
 	return h;
 }
 
-/* 必须在 g_cache_lock 持有期间调用 */
+/* 必须在 g_cache_lock 持有期间调用。
+   ★ 两阶段探测：原实现遇到第一个空槽就 return，但同键条目可能因哈希起点
+     不同被放在更后面的槽（例如槽 50 的旧键过期失效后 used=0，而目标键在
+     槽 60），此时遍历到槽 50 就返回空槽 → 误判 miss、重复 fork curl，
+     还会让同一键存在多个副本。改为：全程先找匹配键，找不到再用空槽/最旧项。 */
 static cache_slot_t *slot_for(const char *name, uint16_t type)
 {
 	uint32_t h = hash_key(name, type);
 	int i, start = (int)(h % DNS_CACHE_SLOTS);
 	time_t now = wall_sec();
-	cache_slot_t *oldest = NULL;
+	cache_slot_t *oldest = NULL, *empty = NULL;
 
+	/* 阶段 1：完整走一圈，优先匹配键 */
 	for (i = 0; i < DNS_CACHE_SLOTS; i++) {
 		cache_slot_t *s = &g_cache[(start + i) % DNS_CACHE_SLOTS];
-		if (!s->used) return s;
+		if (!s->used) {
+			if (!empty) empty = s;
+			continue;
+		}
 		if (s->expires <= now && (!oldest || s->expires < oldest->expires)) oldest = s;
 		if (s->type == type && strcasecmp(s->name, name) == 0) {
 			if (s->expires > now) return s;      /* 命中且未过期 */
-			s->used = 0;                          /* 过期：就地失效 */
+			memset(s, 0, sizeof(*s));            /* 过期：清空整槽，TTL/alen 一并归零 */
 			return s;
 		}
 	}
+	/* 阶段 2：无匹配键，优先空槽，其次最旧的过期项 */
+	if (empty) return empty;
 	if (oldest) { memset(oldest, 0, sizeof(*oldest)); g_evict++; return oldest; }
 	/* 全满且均未过期：覆盖起始槽（保证有界，不会无限增长） */
 	{
@@ -145,10 +155,29 @@ static cache_slot_t *slot_for(const char *name, uint16_t type)
 	}
 }
 
+/* answer 区由 dns_extract_answers 规范化：每条 RR = NAME(2, 0xC00C) + TYPE(2)
+   + CLASS(2) + TTL(4) + RDLENGTH(2) + RDATA，故 TTL 固定在偏移 +6。
+   ★ 缓存命中时把应答里的 TTL 改写为剩余寿命：原实现把上游原始 TTL（如 300）
+     原样返回，下游 dnsmasq 会缓存满 300 秒，而服务端缓存可能只剩 10 秒，
+     导致已失效的 IP 被多用数分钟。只改 resp（worker 私有副本），不动共享 slot。 */
+static void rebase_answer_ttl(uint8_t *answers, size_t len, uint32_t ttl)
+{
+	size_t pos = 0;
+	while (pos + 12 <= len) {
+		uint16_t rdlen = (uint16_t)((answers[pos + 10] << 8) | answers[pos + 11]);
+		if (rdlen > len - pos - 12) return;      /* 畸形：停止改写，保持原字节 */
+		answers[pos + 6] = (uint8_t)(ttl >> 24);
+		answers[pos + 7] = (uint8_t)(ttl >> 16);
+		answers[pos + 8] = (uint8_t)(ttl >> 8);
+		answers[pos + 9] = (uint8_t)ttl;
+		pos += 12 + rdlen;
+	}
+}
+
 /* 进程内 TTL 缓存：命中直接返回已编码好的 answer 区，零 fork。
    ★ 这是性能关键：Rust 版也是按 (host,type) 缓存 + min(TTL)。 */
 int cached_resolve(dns_worker_buf_t *wb, const char *endpoints,
-                   const char *name, uint16_t qtype, int timeout_sec, int prefer_ipv6,
+                   const char *name, uint16_t qtype, int timeout_sec,
                    uint8_t *resp, size_t respcap, uint32_t *ttl_out,
                    int *hit_out, int *count_out)
 {
@@ -173,9 +202,12 @@ int cached_resolve(dns_worker_buf_t *wb, const char *endpoints,
 			return -1;
 		}
 		memcpy(resp, slot->answers, hit_alen);
-		if (ttl_out) {
+		{
 			time_t left = slot->expires - wall_sec();
-			*ttl_out = left > 0 ? (uint32_t)left : 0;
+			uint32_t left_ttl = left > 0 ? (uint32_t)left : 0;
+			if (ttl_out) *ttl_out = left_ttl;
+			/* 把应答里的 TTL 改成剩余寿命，避免下游按原始 TTL 过度缓存 */
+			rebase_answer_ttl(resp, hit_alen, left_ttl);
 		}
 		g_hits++;
 		slot->hits++;
@@ -228,7 +260,6 @@ int cached_resolve(dns_worker_buf_t *wb, const char *endpoints,
 		slot->hits = 0;
 		pthread_mutex_unlock(&g_cache_lock);
 	}
-	(void)prefer_ipv6;
 	if (ttl_out) *ttl_out = ttl;
 	return n;
 }
@@ -306,7 +337,7 @@ static int ech_svcb_cb(uint16_t type, const uint8_t *rdata, size_t rdlen, void *
 /* 处理单个查询：worker 线程入口，全部使用 wb 私有缓冲，无共享可变状态。 */
 static void process_job(dns_worker_buf_t *wb, const dns_job_t *job,
                         const char *endpoints, const char *patterns,
-                        int timeout, int prefer_ipv6)
+                        int timeout)
 {
 	dns_query_t q;
 	int hit = 0, cnt = 0;
@@ -340,8 +371,7 @@ static void process_job(dns_worker_buf_t *wb, const dns_job_t *job,
 
 	{
 		int alen = cached_resolve(wb, endpoints, q.name, q.qtype, timeout,
-		                          prefer_ipv6, answers, sizeof(wb->answers),
-		                          &ttl, &hit, &cnt);
+		                          answers, sizeof(wb->answers), &ttl, &hit, &cnt);
 		if (alen < 0) {
 			log_msg("[dns] %s %s 解析失败（端点 %s）", q.name,
 			        dns_type_name(q.qtype), wb->used);
@@ -384,7 +414,6 @@ typedef struct {
 	const char *endpoints;
 	const char *patterns;
 	int timeout;
-	int prefer_ipv6;
 } worker_ctx_t;
 
 static void *dns_worker_loop(void *arg)
@@ -404,8 +433,7 @@ static void *dns_worker_loop(void *arg)
 		g_qcount--;
 		pthread_mutex_unlock(&g_queue_lock);
 
-		process_job(&ctx->buf, &job, ctx->endpoints, ctx->patterns,
-		            ctx->timeout, ctx->prefer_ipv6);
+		process_job(&ctx->buf, &job, ctx->endpoints, ctx->patterns, ctx->timeout);
 	}
 	return NULL;
 }
@@ -423,7 +451,6 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 	const char *listen = config_get(cfg, "dns", "listen", "127.0.0.1");
 	int port = config_get_int(cfg, "dns", "port", DNS_PROXY_PORT);
 	int timeout = config_get_int(cfg, "doh", "timeout", 4);
-	int prefer_ipv6 = config_get_bool(cfg, "dns", "prefer_ipv6", 0);
 	int workers = config_get_int(cfg, "dns", "workers", 4);
 	const char *auth = config_get(cfg, "doh", "endpoint", "");
 	const char *patterns = config_get(cfg, "dns", "managed_domain", "");
@@ -494,7 +521,6 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 		ctxs[i].endpoints = auth;
 		ctxs[i].patterns = patterns;
 		ctxs[i].timeout = timeout;
-		ctxs[i].prefer_ipv6 = prefer_ipv6;
 		if (pthread_create(&tids[ntid], NULL, dns_worker_loop, &ctxs[i]) == 0) {
 			ntid++;
 		} else {

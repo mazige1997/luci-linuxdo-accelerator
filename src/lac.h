@@ -124,7 +124,7 @@ typedef struct {
    wb 为调用方提供的 worker 私有缓冲（多线程下不可共享）；返回 answer 字节数，
    失败返回 -1。缓存命中/统计由内部互斥锁保护。 */
 int  cached_resolve(dns_worker_buf_t *wb, const char *endpoints,
-                    const char *name, uint16_t qtype, int timeout_sec, int prefer_ipv6,
+                    const char *name, uint16_t qtype, int timeout_sec,
                     uint8_t *resp, size_t respcap, uint32_t *ttl_out,
                     int *hit_out, int *count_out);
 void cache_clear(void);
