@@ -37,7 +37,7 @@ metrics.cache_hit_rate = hit_rate
 local function classify(body)
 	if body:find("失败") or body:find("错误") or body:find("超时") or body:find("不通") then
 		return "ld-warn"
-	elseif body:find("完成") or body:find("成功") or body:find("已写入") or body:find("可达") then
+	elseif body:find("完成") or body:find("成功") or body:find("可达") then
 		return "ld-ok"
 	end
 	return "ld-info"
@@ -64,7 +64,6 @@ local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
 .ld-metric { background: #f8fafc; border: 1px solid #eef2f7; border-radius: 8px; padding: 10px 12px; }
 .ld-k { font-size: 11px; color: #64748b; }
 .ld-v { font-size: 12px; color: #0f172a; margin-top: 4px; word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; }
-.ld-code { background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 14px; margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; max-height: 320px; overflow: auto; }
 .ld-log { max-height: 380px; overflow: auto; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.7; border-radius: 8px; }
 .ld-line { padding: 3px 8px; border-radius: 4px; overflow-wrap: anywhere; word-break: break-all; }
 .ld-line:nth-child(even) { background: #f8fafc; }
@@ -101,15 +100,15 @@ local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
 			<div class="ld-value"><%=esc(hit_rate)%></div>
 		</div>
 		<div class="ld-card">
-			<div class="ld-label"><%=translate("最近一次解析")%></div>
-			<div class="ld-value"><%=esc(metrics.last or "-")%></div>
+			<div class="ld-label"><%=translate("缓存条目数")%></div>
+			<div class="ld-value"><%=esc(metrics.dns_cache_entries or "-")%></div>
 		</div>
 	</div>
 
 	<div class="ld-card">
 		<div class="ld-title"><%=translate("运行指标")%></div>
 		<div class="ld-metrics">
-		<% for _, k in ipairs({ "enabled", "running", "dns_mode", "dns_listen", "dns_port", "dns_prefer_ipv6", "dns_workers", "managed_domain", "dns_cache_hits", "dns_cache_misses", "dns_cache_negative", "dns_cache_entries", "cache_hit_rate", "last", "log_path", "doh_endpoint" }) do %>
+		<% for _, k in ipairs({ "enabled", "running", "dns_mode", "dns_listen", "dns_port", "dns_prefer_ipv6", "dns_workers", "managed_domains", "dns_cache_hits", "dns_cache_misses", "dns_cache_negative", "dns_cache_entries", "cache_hit_rate", "log_path", "doh_endpoint" }) do %>
 			<div class="ld-metric">
 				<div class="ld-k"><%=k%></div>
 				<div class="ld-v"><%=esc(metrics[k] or "-")%></div>
