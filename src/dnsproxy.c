@@ -147,7 +147,7 @@ static cache_slot_t *slot_for(const char *name, uint16_t type)
 
 /* 进程内 TTL 缓存：命中直接返回已编码好的 answer 区，零 fork。
    ★ 这是性能关键：Rust 版也是按 (host,type) 缓存 + min(TTL)。 */
-int cached_resolve(dns_worker_buf_t *wb, const char *endpoints_auth, const char *endpoints_gh,
+int cached_resolve(dns_worker_buf_t *wb, const char *endpoints,
                    const char *name, uint16_t qtype, int timeout_sec, int prefer_ipv6,
                    uint8_t *resp, size_t respcap, uint32_t *ttl_out,
                    int *hit_out, int *count_out)
@@ -190,8 +190,7 @@ int cached_resolve(dns_worker_buf_t *wb, const char *endpoints_auth, const char 
 	g_misses++;                 /* 与命中同锁保护，统计准确 */
 	pthread_mutex_unlock(&g_cache_lock);
 
-	eps = is_github_domain(name) ? (endpoints_gh && *endpoints_gh ? endpoints_gh : endpoints_auth)
-	                             : endpoints_auth;
+	eps = endpoints;
 	if (!eps || !*eps) return -1;
 
 	/* ★ 缓存 miss 时不持锁做 DoH（fork curl 可能耗时数秒），
@@ -306,7 +305,7 @@ static int ech_svcb_cb(uint16_t type, const uint8_t *rdata, size_t rdlen, void *
 
 /* 处理单个查询：worker 线程入口，全部使用 wb 私有缓冲，无共享可变状态。 */
 static void process_job(dns_worker_buf_t *wb, const dns_job_t *job,
-                        const char *auth, const char *gh, const char *patterns,
+                        const char *endpoints, const char *patterns,
                         int timeout, int prefer_ipv6)
 {
 	dns_query_t q;
@@ -340,7 +339,7 @@ static void process_job(dns_worker_buf_t *wb, const dns_job_t *job,
 	}
 
 	{
-		int alen = cached_resolve(wb, auth, gh, q.name, q.qtype, timeout,
+		int alen = cached_resolve(wb, endpoints, q.name, q.qtype, timeout,
 		                          prefer_ipv6, answers, sizeof(wb->answers),
 		                          &ttl, &hit, &cnt);
 		if (alen < 0) {
@@ -382,8 +381,7 @@ static void process_job(dns_worker_buf_t *wb, const dns_job_t *job,
 /* worker 上下文：私有缓冲 + 只读配置引用 */
 typedef struct {
 	dns_worker_buf_t buf;
-	const char *auth;
-	const char *gh;
+	const char *endpoints;
 	const char *patterns;
 	int timeout;
 	int prefer_ipv6;
@@ -406,7 +404,7 @@ static void *dns_worker_loop(void *arg)
 		g_qcount--;
 		pthread_mutex_unlock(&g_queue_lock);
 
-		process_job(&ctx->buf, &job, ctx->auth, ctx->gh, ctx->patterns,
+		process_job(&ctx->buf, &job, ctx->endpoints, ctx->patterns,
 		            ctx->timeout, ctx->prefer_ipv6);
 	}
 	return NULL;
@@ -428,7 +426,6 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 	int prefer_ipv6 = config_get_bool(cfg, "dns", "prefer_ipv6", 0);
 	int workers = config_get_int(cfg, "dns", "workers", 4);
 	const char *auth = config_get(cfg, "doh", "endpoint", "");
-	const char *gh = config_get(cfg, "doh", "github_endpoint", "");
 	const char *patterns = config_get(cfg, "dns", "managed_domain", "");
 	struct sockaddr_in addr;
 	worker_ctx_t *ctxs = NULL;
@@ -494,8 +491,7 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 		goto fail;
 	}
 	for (i = 0; i < workers; i++) {
-		ctxs[i].auth = auth;
-		ctxs[i].gh = gh;
+		ctxs[i].endpoints = auth;
 		ctxs[i].patterns = patterns;
 		ctxs[i].timeout = timeout;
 		ctxs[i].prefer_ipv6 = prefer_ipv6;

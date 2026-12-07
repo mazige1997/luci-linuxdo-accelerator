@@ -26,20 +26,14 @@ static void load_cfg(config_t *cfg)
 	              config_get_int(cfg, "general", "log_days", LOG_DAYS));
 }
 
-/* GitHub 系走专用端点（国内 DoH 常给出更快的 Azure IP）；
-   linux.do / idcflare 家族必须只用权威端点。
-   is_github_domain() 已移到 dns.c（改为后缀精确匹配，避免 strstr 误判）。 */
+/* 本项目只加速 linux.do 家族：所有域名统一走配置的权威 DoH 端点。 */
 static void collect_endpoints(const config_t *cfg, const char *domain,
                               char *out, size_t outsz)
 {
 	const char *auth = config_get(cfg, "doh", "endpoint", "");
-	const char *gh = config_get(cfg, "doh", "github_endpoint", "");
+	(void)domain;
 	out[0] = '\0';
 	if (auth && *auth) snprintf(out, outsz, "%s", auth);
-	if (is_github_domain(domain) && gh && *gh) {
-		if (out[0]) strncat(out, " ", outsz - strlen(out) - 1);
-		strncat(out, gh, outsz - strlen(out) - 1);
-	}
 	if (!out[0]) snprintf(out, outsz, "%s", "https://aaa.ddd.oaifree.com/query-dns");
 }
 
@@ -96,9 +90,9 @@ static int do_probe(const config_t *cfg, int force)
 			log_msg("[解析] %s 失败（全部 DoH 端点不可用）", domains[i]);
 			continue;
 		}
-		/* linux.do / idcflare 家族：顺带取 HTTPS RR 的 ECH 信息写入日志，
-		   供状态页展示；真正的 ECH 握手由客户端浏览器完成。 */
-		if (!is_github_domain(domains[i])) {
+		/* 顺带取 HTTPS RR 的 ECH 信息写入日志，供状态页展示；
+		   真正的 ECH 握手由客户端浏览器完成。 */
+		{
 			ip_list_t hints;
 			char use2[1024];
 			memset(&hints, 0, sizeof(hints));
@@ -244,7 +238,6 @@ int cmd_status(const config_t *cfg)
 	printf("interval=%d\n", config_get_int(cfg, "general", "interval", 120));
 	printf("check_interval=%d\n", config_get_int(cfg, "general", "check_interval", 5));
 	printf("doh_endpoint=%s\n", config_get(cfg, "doh", "endpoint", ""));
-	printf("doh_github_endpoint=%s\n", config_get(cfg, "doh", "github_endpoint", ""));
 	f = fopen(STATE_PATH, "r");
 	if (f) {
 		while (fgets(line, sizeof(line), f)) {

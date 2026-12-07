@@ -135,7 +135,7 @@ typedef struct {
 /* 带进程内 TTL 缓存的解析：命中直接返回 answer 区字节，避免重复 fork curl。
    wb 为调用方提供的 worker 私有缓冲（多线程下不可共享）；返回 answer 字节数，
    失败返回 -1。缓存命中/统计由内部互斥锁保护。 */
-int  cached_resolve(dns_worker_buf_t *wb, const char *endpoints_auth, const char *endpoints_gh,
+int  cached_resolve(dns_worker_buf_t *wb, const char *endpoints,
                     const char *name, uint16_t qtype, int timeout_sec, int prefer_ipv6,
                     uint8_t *resp, size_t respcap, uint32_t *ttl_out,
                     int *hit_out, int *count_out);
@@ -226,8 +226,6 @@ void     save_state(const config_t *cfg, const char *key, const char *val);
 /* ---------------- 域名匹配 ---------------- */
 /* 精确匹配 + '*.domain' 通配，大小写不敏感；返回 1 命中 */
 int  domain_matches(const char *name, const char *patterns);
-/* 判断域名是否属于 GitHub 系（精确后缀，不用 strstr 避免误判） */
-int  is_github_domain(const char *name);
 
 /* ---------------- DNS 代理命令 ---------------- */
 /* lock_fd < 0 时自行获取 DAEMON_LOCK_PATH；>=0 表示调用方（daemon）已持锁，

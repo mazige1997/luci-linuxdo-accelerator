@@ -1,7 +1,7 @@
 local sys = require "luci.sys"
 
 m = Map("linuxdo-accelerator", translate("LinuxDo 加速器"),
-	translate("通过可配置的 DoH 端点解析 linux.do 与 GitHub 系域名的真实 IP，测速择优写入 hosts。" ..
+	translate("通过可配置的 DoH 端点解析 linux.do 家族域名的真实 IP，测速择优写入 hosts。" ..
 	"只处理下方列出的域名，不影响其它流量。修改配置后服务自动重启。"))
 
 -- ---------------------------------------------------------------- 基本设置
@@ -55,10 +55,6 @@ d.anonymous = true
 auth = d:option(DynamicList, "endpoint", translate("权威 DoH 端点"))
 auth.default = {"https://aaa.ddd.oaifree.com/query-dns"}
 auth.description = translate("用于 linux.do / idcflare 家族。国内公共 DoH 对这些域名实测返回污染 IP，请勿加入。支持 https://域名/路径@IP 形式做 IP 直连。")
-
-gh = d:option(DynamicList, "github_endpoint", translate("GitHub 专用 DoH 端点"))
-gh.default = {"https://doh.pub/dns-query", "https://dns.alidns.com/dns-query"}
-gh.description = translate("只对 GitHub 系域名生效，多个端点结果合并后择优")
 
 to = d:option(Value, "timeout", translate("单次查询超时（秒）"))
 to.datatype = "range(1,20)"

@@ -271,8 +271,8 @@ int doh_query_any(const char *endpoints, const char *domain, uint16_t qtype,
 	return -1;
 }
 
-/* A 记录合并：GitHub 的 A 记录在不同 DoH 端点会给出不同线路（实测
-   oaifree 给 140.82.x，doh.pub 给 20.x），因此遍历全部端点而不是取第一个。 */
+/* A 记录合并：同一域名在不同 DoH 端点可能给出不同线路，因此遍历全部端点
+   合并结果而不是取第一个，供后续 TCP443 测速择优。 */
 int doh_addresses(const char *endpoints, const char *domain, ip_list_t *out,
                   int timeout_sec, char *used, size_t usedsz)
 {

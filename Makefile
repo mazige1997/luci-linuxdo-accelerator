@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=LinuxDo 加速器（DoH 优选 / 防 DNS 污染）
-LUCI_DESCRIPTION:=通过可配置的 DoH 端点解析 linux.do 与 GitHub 系域名的真实 IP，测速择优后写入 hosts，支持运行状态与日志查看。只处理配置的域名，不影响其它流量。
+LUCI_DESCRIPTION:=通过可配置的 DoH 端点解析 linux.do 家族域名的真实 IP，测速择优后写入 hosts，支持运行状态与日志查看。只处理配置的域名，不影响其它流量。
 # 后端为纯 C（src/Makefile），只链接 libc；DoH 查询用外部 curl 命令，不链接 libcurl。
 LUCI_DEPENDS:=+curl +ca-bundle +dnsmasq
 

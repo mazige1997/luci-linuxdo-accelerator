@@ -610,21 +610,3 @@ int domain_matches(const char *name, const char *patterns)
 	}
 	return 0;
 }
-
-/* GitHub 系：后缀精确匹配，不用 strstr（否则 notgithub.evil.com 会误判） */
-int is_github_domain(const char *name)
-{
-	static const char *suffixes[] = {
-		"github.com", "githubusercontent.com", "githubassets.com", "github.io",
-		"githubcopilot.com", "ghcr.io", "githubstatus.com"
-	};
-	size_t i, nl;
-	if (!name) return 0;
-	nl = strlen(name);
-	for (i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
-		size_t sl = strlen(suffixes[i]);
-		if (nl >= sl && strcasecmp(name + nl - sl, suffixes[i]) == 0 &&
-		    (nl == sl || name[nl - sl - 1] == '.')) return 1;
-	}
-	return 0;
-}
