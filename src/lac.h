@@ -27,7 +27,12 @@
 #define LOCK_PATH       "/tmp/linuxdo-accelerator.lock"
 #define DAEMON_LOCK_PATH "/tmp/linuxdo-accelerator.daemon.lock"
 #define LOG_LOCK_PATH   "/tmp/linuxdo-accelerator.log.lock"
-#define DNSMASQ_CONF    "/etc/dnsmasq.d/linuxdo-accelerator.conf"
+/* ★ OpenWrt dnsmasq 的 conf-dir 默认是 /tmp/dnsmasq.d（option confdir，
+   --conf-dir），不是 /etc/dnsmasq.d。写到后者既可能目录不存在导致写失败，
+   即使写成功 dnsmasq 也不会加载，条件转发形同虚设。 */
+#define DNSMASQ_DIR     "/tmp/dnsmasq.d"
+#define DNSMASQ_CONF    DNSMASQ_DIR "/linuxdo-accelerator.conf"
+#define DNSMASQ_CONF_LEGACY "/etc/dnsmasq.d/linuxdo-accelerator.conf"  /* 升级遗留，需清理 */
 #define PID_PATH        "/var/run/linuxdo-accelerator.pid"
 #define STATE_PATH      "/var/run/linuxdo-accelerator.state"
 

@@ -3,8 +3,9 @@
 #include <sys/wait.h>
 
 /* dnsmasq 条件转发：让只有接管域名走本地 DNS 代理，其余域名完全不碰。
-   ★ 用 /etc/dnsmasq.d/ 独立配置文件而不是改 UCI dhcp 段：
-     改动面最小、可原子回滚，且不影响用户已有的 dnsmasq 配置。 */
+   ★ 用 /tmp/dnsmasq.d/（OpenWrt dnsmasq 默认 conf-dir）独立配置文件而不是
+     改 UCI dhcp 段：改动面最小、可原子回滚，不影响用户已有 dnsmasq 配置。
+     注意不是 /etc/dnsmasq.d/——那个目录既可能不存在，dnsmasq 也不加载。 */
 
 /* 有界追加：原实现 off += snprintf 累加「本可写入」的虚高返回值，
    配置超过 4096 字节时 sizeof(conf)-off 下溢成 SIZE_MAX 并越界写。
@@ -61,8 +62,18 @@ void config_dnsmasq(const config_t *cfg, int apply)
 	const char *patterns;
 
 	if (!apply) {
+		int removed = 0;
 		if (file_exists(DNSMASQ_CONF)) {
 			unlink(DNSMASQ_CONF);
+			removed = 1;
+		}
+		/* ★ 升级遗留：旧版本误写到 /etc/dnsmasq.d（dnsmasq 不加载），
+		   必须一并清理，否则用户升级后仍残留一份无效规则。 */
+		if (file_exists(DNSMASQ_CONF_LEGACY)) {
+			unlink(DNSMASQ_CONF_LEGACY);
+			removed = 1;
+		}
+		if (removed) {
 			reload_dnsmasq();
 			log_msg("已移除 dnsmasq 条件转发配置");
 		}
@@ -118,13 +129,21 @@ void config_dnsmasq(const config_t *cfg, int apply)
 		config_dnsmasq(cfg, 0);
 		return;
 	}
+	/* ★ dnsmasq 默认 conf-dir=/tmp/dnsmasq.d，但该目录由 dnsmasq init 脚本
+	   在启动时创建；若本服务先于 dnsmasq 启动或 dnsmasq 未运行，目录可能
+	   不存在导致写失败。写入前显式创建（幂等，EEXIST 视为成功）。 */
+	if (mkdir(DNSMASQ_DIR, 0755) != 0 && errno != EEXIST) {
+		log_msg("错误：创建目录 %s 失败：%s", DNSMASQ_DIR, strerror(errno));
+		config_dnsmasq(cfg, 0);
+		return;
+	}
 	if (write_file_atomic(DNSMASQ_CONF, conf, off, 0644) != 0) {
-		log_msg("错误：写入 %s 失败", DNSMASQ_CONF);
+		log_msg("错误：写入 %s 失败：%s", DNSMASQ_CONF, strerror(errno));
 		config_dnsmasq(cfg, 0);
 		return;
 	}
 	reload_dnsmasq();
-	log_msg("dnsmasq 条件转发已配置：%d 条规则 -> %s#%d", added, server, port);
+	log_msg("dnsmasq 条件转发已配置：%d 条规则 -> %s#%d（%s）", added, server, port, DNSMASQ_CONF);
 }
 
 /* 平滑重载 dnsmasq：随 hosts.c 删除迁入本文件（配置与重载本属同一职责）。 */
