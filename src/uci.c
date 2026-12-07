@@ -132,3 +132,9 @@ int config_get_bool(const config_t *cfg, const char *type, const char *key, int 
 	if (strcmp(s, "0") == 0 || strcasecmp(s, "false") == 0 || strcasecmp(s, "off") == 0 || strcasecmp(s, "no") == 0) return 0;
 	return def;
 }
+
+const char *config_managed_domains(const config_t *cfg)
+{
+	const char *s = config_get(cfg, "dns", "managed_domain", "");
+	return (s && *s) ? s : DEFAULT_MANAGED_DOMAINS;
+}

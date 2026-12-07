@@ -471,7 +471,7 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 	int timeout = config_get_int(cfg, "doh", "timeout", 4);
 	int workers = config_get_int(cfg, "dns", "workers", 4);
 	const char *auth = config_get(cfg, "doh", "endpoint", "");
-	const char *patterns = config_get(cfg, "dns", "managed_domain", "");
+	const char *patterns;
 	struct sockaddr_in addr;
 	worker_ctx_t *ctxs = NULL;
 	pthread_t tids[DNS_WORKERS];
@@ -483,6 +483,14 @@ void cmd_dnsproxy(const config_t *cfg, int lock_fd)
 	if (timeout > 20) timeout = 20;
 	if (workers < 1) workers = 1;
 	if (workers > DNS_WORKERS) workers = DNS_WORKERS;
+	/* ★ 与 config_dnsmasq 同一兜底：旧配置缺字段时不能让 worker 拿到空
+	   patterns 导致所有查询都被放行。日志明确告警，便于用户回查配置。 */
+	{
+		const char *raw = config_get(cfg, "dns", "managed_domain", "");
+		if (!raw || !*raw)
+			log_msg("警告：未配置 managed_domain，使用内置默认：%s", DEFAULT_MANAGED_DOMAINS);
+	}
+	patterns = config_managed_domains(cfg);
 
 	if (lock < 0) {
 		lock = acquire_lock(DAEMON_LOCK_PATH);

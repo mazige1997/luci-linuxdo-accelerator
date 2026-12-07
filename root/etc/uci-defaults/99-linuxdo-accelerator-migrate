@@ -28,6 +28,21 @@ ensure() {
 	fi
 }
 
+# list 项不能用 ensure（uci get 对 list 返回换行分隔的多值），单独处理。
+# ★ managed_domain 是代理接管的核心字段：sysupgrade 保留旧配置时若缺该项，
+#   C 端虽已回退内置默认，LuCI 配置页仍会显示为空，故必须在迁移期补齐。
+ensure_list() {
+	local key="$1" v cur
+	shift
+	cur=$(uci -q get "linuxdo-accelerator.$key" 2>/dev/null)
+	if [ -z "$cur" ]; then
+		uci -q delete "linuxdo-accelerator.$key" >/dev/null 2>&1
+		for v in "$@"; do
+			uci -q add_list "linuxdo-accelerator.$key=$v" >/dev/null 2>&1 && changed=1
+		done
+	fi
+}
+
 ensure main.enabled 0
 ensure main.log_path /tmp/linuxdo-accelerator.log
 ensure main.log_days 3
@@ -35,6 +50,7 @@ ensure doh.timeout 4
 ensure dns.listen 127.0.0.1
 ensure dns.port 5353
 ensure dns.workers 4
+ensure_list dns.managed_domain linux.do '*.linux.do' idcflare.com '*.idcflare.com'
 
 [ "$changed" -eq 1 ] && uci commit linuxdo-accelerator >/dev/null 2>&1
 

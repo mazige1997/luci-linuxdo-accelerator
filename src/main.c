@@ -126,7 +126,9 @@ void cmd_dnsinfo(const config_t *cfg)
 	printf("dns_listen=%s\n", config_get(cfg, "dns", "listen", "127.0.0.1"));
 	printf("dns_port=%d\n", config_get_int(cfg, "dns", "port", DNS_PROXY_PORT));
 	printf("dns_workers=%d\n", config_get_int(cfg, "dns", "workers", 4));
-	printf("managed_domains=%s\n", config_get(cfg, "dns", "managed_domain", ""));
+	/* ★ 显示实际接管值：旧配置缺 managed_domain 时 C 端会回退内置默认，
+	   状态页若仍读原始配置会显示「未配置」而实际在接管，造成误判。 */
+	printf("managed_domains=%s\n", config_managed_domains(cfg));
 	printf("dns_cache_hits=%llu\n", (unsigned long long)dns_cache_hits());
 	printf("dns_cache_misses=%llu\n", (unsigned long long)dns_cache_misses());
 	printf("dns_cache_negative=%llu\n", (unsigned long long)dns_cache_negative());

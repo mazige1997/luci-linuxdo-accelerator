@@ -55,10 +55,10 @@ void config_dnsmasq(const config_t *cfg, int apply)
 	size_t off = 0;
 	const char *listen = config_get(cfg, "dns", "listen", "127.0.0.1");
 	int port = config_get_int(cfg, "dns", "port", DNS_PROXY_PORT);
-	const char *patterns = config_get(cfg, "dns", "managed_domain", "");
 	char pats[MAX_DOMAINS][256];
 	char server[128];
 	int n, i, added = 0;
+	const char *patterns;
 
 	if (!apply) {
 		if (file_exists(DNSMASQ_CONF)) {
@@ -69,13 +69,15 @@ void config_dnsmasq(const config_t *cfg, int apply)
 		return;
 	}
 	if (port < 1 || port > 65535) port = DNS_PROXY_PORT;
-	/* ★ 配置被清空/填错时清掉旧文件：否则保留上一次的规则会把域名转发到
-	   已停止或换端口的代理，表现为「全局解析失败」。 */
-	if (!patterns || !*patterns) {
-		log_msg("警告：未配置 managed_domain，移除旧的 dnsmasq 条件转发");
-		config_dnsmasq(cfg, 0);
-		return;
+	/* ★ 旧配置（sysupgrade 保留）可能缺 managed_domain：此前直接移除全部
+	   转发规则，导致 daemon running 但零域名接管（空转）。改为回退内置
+	   默认 linux.do 家族并明确告警，保证服务启动即生效。 */
+	{
+		const char *raw = config_get(cfg, "dns", "managed_domain", "");
+		if (!raw || !*raw)
+			log_msg("警告：未配置 managed_domain，使用内置默认：%s", DEFAULT_MANAGED_DOMAINS);
 	}
+	patterns = config_managed_domains(cfg);
 	if (format_server(listen, server, sizeof(server)) != 0) {
 		log_msg("错误：dns.listen 不是合法 IP（%s），移除 dnsmasq 条件转发", listen);
 		config_dnsmasq(cfg, 0);

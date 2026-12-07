@@ -40,6 +40,11 @@
 #define MAX_LINE        1024
 #define DNS_PROXY_PORT  5353      /* 条件转发端口：不占用 dnsmasq 的 53 */
 
+/* ★ managed_domain 为空时的兜底：sysupgrade 保留旧配置时该字段可能缺失，
+   若因此移除全部 dnsmasq 规则，服务会 running 但零接管（空转）。
+   本项目只加速 linux.do 家族，回退到内置默认而非放行全部域名。 */
+#define DEFAULT_MANAGED_DOMAINS "linux.do *.linux.do idcflare.com *.idcflare.com"
+
 /* DNS 代理缓存容量与上限（参考 Rust 版按 (host,type) 缓存 + TTL） */
 #define DNS_CACHE_SLOTS 256
 #define DNS_MAX_NAME    192
@@ -71,6 +76,8 @@ int  config_load(config_t *cfg, const char *path);
 const char *config_get(const config_t *cfg, const char *type, const char *key, const char *def);
 int  config_get_int(const config_t *cfg, const char *type, const char *key, int def);
 int  config_get_bool(const config_t *cfg, const char *type, const char *key, int def);
+/* managed_domain 读取：空值回退到 DEFAULT_MANAGED_DOMAINS，避免空转。 */
+const char *config_managed_domains(const config_t *cfg);
 
 /* ---------------- DNS / DoH ---------------- */
 typedef struct {
