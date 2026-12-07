@@ -1,5 +1,6 @@
 #include "lac.h"
 #include <ctype.h>
+#include <dirent.h>
 #include <sys/wait.h>
 
 /* dnsmasq 条件转发：让只有接管域名走本地 DNS 代理，其余域名完全不碰。
@@ -50,6 +51,71 @@ static int format_server(const char *listen, char *out, size_t outsz)
 	return -1;
 }
 
+/* ★ 探测 dnsmasq 实际加载的 conf-dir（OpenWrt 24.10+/ImmortalWrt 改动）：
+   dnsmasq.init 的默认 confdir 是 /tmp/dnsmasq.<section_id>.d（如
+   /tmp/dnsmasq.cfg01411c.d），不再是固定的 /tmp/dnsmasq.d。硬编码路径会
+   写到一个 dnsmasq 根本不读的目录，条件转发静默失效。
+   探测顺序（取第一个成功的）：
+     1) 解析 /var/etc/dnsmasq.conf* 中的 conf-dir= 行 —— 最权威，多实例也对
+     2) 扫描 /tmp/dnsmasq.*.d 已存在目录 —— 配置文件尚未生成时的兜底
+     3) 固定 /tmp/dnsmasq.d —— 老版本兼容
+   成功写入 out 返回 0，全失败返回 -1。 */
+static int detect_dnsmasq_confdir(char *out, size_t outsz)
+{
+	static const char *confs = "/var/etc";
+	struct dirent *de;
+	DIR *d;
+
+	/* 1) 从 dnsmasq 生成的配置里逐行读 conf-dir=（fgets 不受文件大小限制，
+	   避免大配置超出固定缓冲被 read_file 判截断而漏读）。 */
+	d = opendir(confs);
+	if (d) {
+		while ((de = readdir(d)) != NULL) {
+			char path[512], line[1024];
+			FILE *f;
+			if (strncmp(de->d_name, "dnsmasq.conf", 12) != 0) continue;
+			snprintf(path, sizeof(path), "%s/%s", confs, de->d_name);
+			f = fopen(path, "r");
+			if (!f) continue;
+			while (fgets(line, sizeof(line), f)) {
+				char *p = trim(line);
+				if (strncmp(p, "conf-dir=", 9) == 0) {
+					const char *val = trim(p + 9);
+					/* conf-dir 可带过滤参数（如 "conf-dir=/x,*.conf"），取逗号前 */
+					char *comma = strchr((char *)val, ',');
+					size_t vlen = comma ? (size_t)(comma - val) : strlen(val);
+					if (vlen > 0 && vlen + 1 < outsz) {
+						memcpy(out, val, vlen);
+						out[vlen] = '\0';
+						fclose(f);
+						closedir(d);
+						return 0;
+					}
+				}
+			}
+			fclose(f);
+		}
+		closedir(d);
+	}
+
+	/* 2) 扫 /tmp/dnsmasq.*.d 已存在目录（取第一个） */
+	d = opendir("/tmp");
+	if (d) {
+		while ((de = readdir(d)) != NULL) {
+			if (strncmp(de->d_name, "dnsmasq.", 8) != 0) continue;
+			if (strlen(de->d_name) < 10) continue;
+			if (strcmp(de->d_name + strlen(de->d_name) - 2, ".d") != 0) continue;
+			snprintf(out, outsz, "/tmp/%s", de->d_name);
+			if (file_exists(out)) { closedir(d); return 0; }
+		}
+		closedir(d);
+	}
+
+	/* 3) 老版本固定路径兜底 */
+	snprintf(out, outsz, "%s", DNSMASQ_DIR);
+	return 0;
+}
+
 void config_dnsmasq(const config_t *cfg, int apply)
 {
 	char conf[4096];
@@ -58,17 +124,25 @@ void config_dnsmasq(const config_t *cfg, int apply)
 	int port = config_get_int(cfg, "dns", "port", DNS_PROXY_PORT);
 	char pats[MAX_DOMAINS][256];
 	char server[128];
+	char confdir[512], confpath[640];
 	int n, i, added = 0;
 	const char *patterns;
 
+	/* ★ 每次都探测实际 conf-dir：hash 后缀随 dnsmasq 配置变化，不能缓存写死。 */
+	detect_dnsmasq_confdir(confdir, sizeof(confdir));
+	snprintf(confpath, sizeof(confpath), "%s/linuxdo-accelerator.conf", confdir);
+
 	if (!apply) {
 		int removed = 0;
-		if (file_exists(DNSMASQ_CONF)) {
-			unlink(DNSMASQ_CONF);
+		/* 当前探测目录（可能是 /tmp/dnsmasq.<hash>.d） */
+		if (file_exists(confpath)) {
+			unlink(confpath);
 			removed = 1;
 		}
-		/* ★ 升级遗留：旧版本误写到 /etc/dnsmasq.d（dnsmasq 不加载），
-		   必须一并清理，否则用户升级后仍残留一份无效规则。 */
+		/* 兼容清理：固定 /tmp/dnsmasq.d、/etc/dnsmasq.d 的历史遗留 */
+		if (strcmp(confpath, DNSMASQ_CONF) != 0 && file_exists(DNSMASQ_CONF)) {
+			unlink(DNSMASQ_CONF); removed = 1;
+		}
 		if (file_exists(DNSMASQ_CONF_LEGACY)) {
 			unlink(DNSMASQ_CONF_LEGACY);
 			removed = 1;
@@ -129,21 +203,20 @@ void config_dnsmasq(const config_t *cfg, int apply)
 		config_dnsmasq(cfg, 0);
 		return;
 	}
-	/* ★ dnsmasq 默认 conf-dir=/tmp/dnsmasq.d，但该目录由 dnsmasq init 脚本
-	   在启动时创建；若本服务先于 dnsmasq 启动或 dnsmasq 未运行，目录可能
-	   不存在导致写失败。写入前显式创建（幂等，EEXIST 视为成功）。 */
-	if (mkdir(DNSMASQ_DIR, 0755) != 0 && errno != EEXIST) {
-		log_msg("错误：创建目录 %s 失败：%s", DNSMASQ_DIR, strerror(errno));
+	/* ★ 写入前确保探测到的 conf-dir 存在（幂等，EEXIST 视为成功）。
+	   hash 目录由 dnsmasq init 创建，但本服务可能先于 dnsmasq 启动。 */
+	if (mkdir(confdir, 0755) != 0 && errno != EEXIST) {
+		log_msg("错误：创建目录 %s 失败：%s", confdir, strerror(errno));
 		config_dnsmasq(cfg, 0);
 		return;
 	}
-	if (write_file_atomic(DNSMASQ_CONF, conf, off, 0644) != 0) {
-		log_msg("错误：写入 %s 失败：%s", DNSMASQ_CONF, strerror(errno));
+	if (write_file_atomic(confpath, conf, off, 0644) != 0) {
+		log_msg("错误：写入 %s 失败：%s", confpath, strerror(errno));
 		config_dnsmasq(cfg, 0);
 		return;
 	}
 	reload_dnsmasq();
-	log_msg("dnsmasq 条件转发已配置：%d 条规则 -> %s#%d（%s）", added, server, port, DNSMASQ_CONF);
+	log_msg("dnsmasq 条件转发已配置：%d 条规则 -> %s#%d（%s）", added, server, port, confpath);
 }
 
 /* 平滑重载 dnsmasq：随 hosts.c 删除迁入本文件（配置与重载本属同一职责）。 */
