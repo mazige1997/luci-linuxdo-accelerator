@@ -150,13 +150,19 @@ void cmd_daemon(const config_t *cfg)
 	cmd_dnsproxy(cfg, lock);
 }
 
+/* ★ config_t 约 8.65MB（16 section × 256 item × 2KB val），绝不能放栈上：
+   OpenWrt/musl 进程栈默认 8MB，main() 一进入就会爆栈 → 所有命令（含 daemon）
+   立刻 Segmentation fault，procd 表现为 "not running"。放到 BSS 静态区。
+   config_load/各 cmd_* 只在进程生命周期内调用一次，无重入要求。 */
+static config_t s_cfg;
+
 int main(int argc, char **argv)
 {
-	config_t cfg;
+	config_t *cfg = &s_cfg;
 	const char *cmd;
 
 	signal(SIGPIPE, SIG_IGN);
-	load_cfg(&cfg);
+	load_cfg(cfg);
 	if (argc < 2) {
 		fprintf(stderr,
 		        "用法：linuxdo-accelerator <命令>\n"
@@ -171,15 +177,15 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	cmd = argv[1];
-	if (strcmp(cmd, "daemon") == 0) { cmd_daemon(&cfg); return 0; }
-	if (strcmp(cmd, "status") == 0) return cmd_status(&cfg);
-	if (strcmp(cmd, "clearlog") == 0) return cmd_clearlog(&cfg);
-	if (strcmp(cmd, "resolve") == 0) return cmd_resolve(&cfg, argc - 2, argv + 2);
-	if (strcmp(cmd, "ech") == 0) return cmd_ech(&cfg, argc - 2, argv + 2);
-	if (strcmp(cmd, "dnsproxy") == 0) { cmd_dnsproxy(&cfg, -1); return 0; }
-	if (strcmp(cmd, "dnsinfo") == 0) { cmd_dnsinfo(&cfg); return 0; }
+	if (strcmp(cmd, "daemon") == 0) { cmd_daemon(cfg); return 0; }
+	if (strcmp(cmd, "status") == 0) return cmd_status(cfg);
+	if (strcmp(cmd, "clearlog") == 0) return cmd_clearlog(cfg);
+	if (strcmp(cmd, "resolve") == 0) return cmd_resolve(cfg, argc - 2, argv + 2);
+	if (strcmp(cmd, "ech") == 0) return cmd_ech(cfg, argc - 2, argv + 2);
+	if (strcmp(cmd, "dnsproxy") == 0) { cmd_dnsproxy(cfg, -1); return 0; }
+	if (strcmp(cmd, "dnsinfo") == 0) { cmd_dnsinfo(cfg); return 0; }
 	if (strcmp(cmd, "dnsmasq") == 0 && argc > 2) {
-		config_dnsmasq(&cfg, strcmp(argv[2], "on") == 0);
+		config_dnsmasq(cfg, strcmp(argv[2], "on") == 0);
 		return 0;
 	}
 
