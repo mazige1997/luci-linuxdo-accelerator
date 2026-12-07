@@ -322,7 +322,10 @@ int dns_extract_answers(const uint8_t *buf, size_t len, uint16_t want_type,
 		off += rdlen;
 		n++;
 	}
-	if (min_ttl) *min_ttl = ttl_min == DNS_TTL_MAX ? DNS_NEG_TTL : ttl_min;
+	/* ★ 用实际匹配条数判定空结果：原实现以 ttl_min==DNS_TTL_MAX 当哨兵，
+	   但 TTL 恰好等于 86400（合法且常见）会被误判为「无答案」，缓存寿命从
+	   86400 秒错降到 DNS_NEG_TTL(60)，导致每 60 秒重复 fork curl。 */
+	if (min_ttl) *min_ttl = n == 0 ? DNS_NEG_TTL : ttl_min;
 	if (count) *count = n;
 	return (int)off;
 }
@@ -573,15 +576,23 @@ int domain_matches(const char *name, const char *patterns)
 	/* ★ 原实现每次查询都在栈上分配 16KB pats；musl worker 默认栈有限。
 	   改用 GCC __thread：每个 worker 独立，既省栈又不引入跨线程数据竞争。 */
 	static __thread char pats[MAX_DOMAINS][256];   /* split_words 固定每槽 256 字节 */
-	char lower[DNS_MAX_NAME], patlower[DNS_MAX_NAME];
+	/* ★ pats 每槽 256 字节（split_words 约定），patlower 必须等宽。
+	   原实现用 DNS_MAX_NAME(192) 承接：UCI 里任一 pattern 超过 191 字节即栈溢出。
+	   dnsmasq.c 的 snprintf(p, sizeof(p)=DNS_MAX_NAME+8) 只截断自己那份，
+	   挡不住这里对原始 pats[i] 的逐字节写入。 */
+	char lower[DNS_MAX_NAME], patlower[256];
 	int n, i, j;
 
 	if (!name || !*name || !patterns) return 0;
-	for (i = 0; name[i]; i++) lower[i] = (char)tolower((unsigned char)name[i]);
+	/* name 来自 q.name（read_name 已限长 192），但接口需自洽：有界写入。 */
+	for (i = 0; name[i] && i < (int)sizeof(lower) - 1; i++)
+		lower[i] = (char)tolower((unsigned char)name[i]);
 	lower[i] = '\0';
 	n = split_words(patterns, pats, MAX_DOMAINS);
 	for (i = 0; i < n; i++) {
-		for (j = 0; pats[i][j]; j++) patlower[j] = (char)tolower((unsigned char)pats[i][j]);
+		/* pats[i] 最长 255 字节，patlower[256] 可完整容纳；仍加上界防未来改动。 */
+		for (j = 0; pats[i][j] && j < (int)sizeof(patlower) - 1; j++)
+			patlower[j] = (char)tolower((unsigned char)pats[i][j]);
 		patlower[j] = '\0';
 		if (patlower[0] == '*' && patlower[1] == '.') {
 			const char *suffix = patlower + 2;

@@ -242,7 +242,12 @@ static int doh_query_auto(const char *endpoint, const uint8_t *query, size_t qle
 	/* /resolve 结尾的端点返回 DNS-JSON（application/dns-json），本版 C 实现
 	   只走 RFC8484 wire（application/dns-message），无 JSON 解析器，故跳过这类
 	   端点，交由 doh_query_any 尝试列表中的下一个 wire 端点。 */
-	if (endpoint_is_json(url)) return -1;
+	if (endpoint_is_json(url)) {
+		/* ★ 原实现静默 return -1，外层 doh_query_any 只报「端点失败」，
+		   看不出是该端点类型不受支持还是网络故障，排障时容易误换端点。 */
+		log_msg("[doh] 跳过 DNS-JSON 端点（本版仅支持 RFC8484 wire）：%s", endpoint);
+		return -1;
+	}
 	r = doh_query(endpoint, query, qlen, resp, respcap, timeout_sec);
 	if (r > 0) return r;
 	/* POST 失败再试 wire GET（部分端点只开 GET） */

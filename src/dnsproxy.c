@@ -241,7 +241,10 @@ int cached_resolve(dns_worker_buf_t *wb, const char *endpoints,
 		}
 		if (ttl < DNS_TTL_MIN) ttl = DNS_TTL_MIN;
 		if (ttl > DNS_TTL_MAX) ttl = DNS_TTL_MAX;
-		memcpy(resp, wb->answers, (size_t)alen);
+		/* ★ process_job 传入的 resp 就是 wb->answers；同址 memcpy 在 C 标准里
+		   属 UB（区间重叠），只是 glibc 恰好能处理。跳过它减少一次 4KB 拷贝。 */
+		if (resp != wb->answers)
+			memcpy(resp, wb->answers, (size_t)alen);
 		n = alen;
 		if (count_out) *count_out = cnt;
 
@@ -304,6 +307,7 @@ static void send_servfail(int fd, const uint8_t *qbuf, size_t qlen,
 /* 从 answer 区提取 ech 并写摘要（复用 dns.c 的统一遍历，不再手写偏移） */
 typedef struct {
 	uint8_t *ech;
+	size_t   echcap;
 	size_t   echlen;
 } ech_ctx_t;
 
@@ -314,18 +318,31 @@ static int ech_svcb_cb(uint16_t type, const uint8_t *rdata, size_t rdlen, void *
 	(void)type;
 	if (rdlen < 3) return 0;
 	rp = 2;                                  /* SvcPriority */
-	if (rdata[rp] == 0) rp++;                /* root target：最常见 */
-	else {
-		/* 非 root target：逐 label 跳过，不解码压缩指针（本代理只透传，不求值） */
-		while (rp < rdlen && rdata[rp]) rp += 1 + rdata[rp];
-		if (rp < rdlen) rp++;
+	if (rdata[rp] == 0) {
+		rp++;                                /* root target：最常见 */
+	} else if ((rdata[rp] & 0xC0) == 0xC0) {
+		/* ★ 压缩指针 TargetName 固定 2 字节。原实现把它当 label 长度
+		   （0xC0=192），rp += 193 必定越过 rdlen，后面的 SvcParams 循环
+		   直接不执行 → ECH 静默漏读。本代理只透传不求值，跳过 2 字节即可。 */
+		if (rp + 2 > rdlen) return 0;
+		rp += 2;
+	} else {
+		/* 非 root target：逐 label 跳过，同时校验每个 label 长度不越界。 */
+		while (rp < rdlen && rdata[rp]) {
+			size_t l = rdata[rp];
+			if (rp + 1 + l > rdlen) return 0;    /* 畸形 label：拒绝 */
+			rp += 1 + l;
+		}
+		if (rp >= rdlen) return 0;               /* 缺少终止字节 */
+		rp++;                                    /* 越过终止 0 */
 	}
 	while (rp + 4 <= rdlen) {
 		uint16_t key = (uint16_t)((rdata[rp] << 8) | rdata[rp + 1]);
 		uint16_t vlen = (uint16_t)((rdata[rp + 2] << 8) | rdata[rp + 3]);
 		rp += 4;
 		if (rp + vlen > rdlen) break;
-		if (key == 5 && vlen > 0 && vlen <= 8192) {
+		/* ★ 容量改从 ctx 传入，不再硬编码 8192 与 wb->ech 大小暗耦合。 */
+		if (key == 5 && vlen > 0 && vlen <= ec->echcap) {
 			memcpy(ec->ech, rdata + rp, vlen);
 			ec->echlen = vlen;
 		}
@@ -400,6 +417,7 @@ static void process_job(dns_worker_buf_t *wb, const dns_job_t *job,
 			ech_ctx_t ec;
 			memset(&ec, 0, sizeof(ec));
 			ec.ech = wb->ech;
+			ec.echcap = sizeof(wb->ech);
 			dns_foreach_answer(answers, (size_t)alen, 65, ech_svcb_cb, &ec);
 			if (ec.echlen > 0 && ech_describe(ec.ech, ec.echlen, wb->desc,
 			                                  sizeof(wb->desc)) > 0)
