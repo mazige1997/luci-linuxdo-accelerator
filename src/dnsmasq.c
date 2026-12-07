@@ -1,5 +1,6 @@
 #include "lac.h"
 #include <ctype.h>
+#include <sys/wait.h>
 
 /* dnsmasq 条件转发：让只有接管域名走本地 DNS 代理，其余域名完全不碰。
    ★ 用 /etc/dnsmasq.d/ 独立配置文件而不是改 UCI dhcp 段：
@@ -122,4 +123,24 @@ void config_dnsmasq(const config_t *cfg, int apply)
 	}
 	reload_dnsmasq();
 	log_msg("dnsmasq 条件转发已配置：%d 条规则 -> %s#%d", added, server, port);
+}
+
+/* 平滑重载 dnsmasq：随 hosts.c 删除迁入本文件（配置与重载本属同一职责）。 */
+void reload_dnsmasq(void)
+{
+	pid_t pid = fork();
+	if (pid == 0) {
+		int devnull = open("/dev/null", O_WRONLY);
+		if (devnull >= 0) { dup2(devnull, STDOUT_FILENO); dup2(devnull, STDERR_FILENO); close(devnull); }
+		execl("/etc/init.d/dnsmasq", "dnsmasq", "reload", (char *)NULL);
+		execl("/usr/sbin/dnsmasq", "dnsmasq", (char *)NULL);
+		_exit(127);
+	}
+	if (pid > 0) {
+		int st;
+		while (waitpid(pid, &st, 0) < 0) {
+			if (errno == EINTR) continue;
+			break;
+		}
+	}
 }

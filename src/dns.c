@@ -268,22 +268,6 @@ int dns_parse_https(const uint8_t *buf, size_t len, ip_list_t *out,
 }
 
 /* 从已缓存的 answer 区中数 RR 条数（每条 NAME=0xC00C 固定 2 字节 + 10 字节头 + RDLENGTH） */
-int dns_count_answers(const uint8_t *answers, size_t len)
-{
-	size_t pos = 0;
-	int n = 0;
-	while (pos + 12 <= len) {
-		uint16_t rdlen = (uint16_t)((answers[pos + 10] << 8) | answers[pos + 11]);
-		if (rdlen > len - pos - 12) return -1;
-		pos += 12 + rdlen;
-		n++;
-	}
-	return pos == len ? n : -1;
-}
-
-/* ★ 回声 answer 区里的每条 RDATA（供代理把 ECH / hint 透传给客户端）。
-   与 dns_extract_answers 配对使用：那条函数已把 NAME 统一重写为 0xC00C，
-   所以这里按固定 12 字节头偏移是安全的（不能对原始 DoH wire 用）。 */
 int dns_foreach_answer(const uint8_t *answers, size_t len, uint16_t want_type,
                        int (*cb)(uint16_t type, const uint8_t *rdata, size_t rdlen, void *ctx),
                        void *ctx)

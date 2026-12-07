@@ -3,7 +3,6 @@ local sys  = require "luci.sys"
 local disp = require "luci.dispatcher"
 local uci  = require "luci.model.uci".cursor()
 
-local hosts_path = uci:get("linuxdo-accelerator", "hosts", "path") or uci:get("linuxdo-accelerator", "main", "path") or "/etc/hosts"
 local log_path   = uci:get("linuxdo-accelerator", "main", "log_path") or "/tmp/linuxdo-accelerator.log"
 
 local function esc(s)
@@ -21,7 +20,6 @@ for i = math.max(1, #lines - 49), #lines do
 	recent[#recent + 1] = lines[i]
 end
 
-local hosts = sys.exec("sed -n '/^# >>> linuxdo accelerator >>>/,/^# <<< linuxdo accelerator <<</p' " .. hosts_path .. " 2>/dev/null") or ""
 local state = sys.exec("/usr/sbin/linuxdo-accelerator status 2>/dev/null") or ""
 local dns_state = sys.exec("/usr/sbin/linuxdo-accelerator dnsinfo 2>/dev/null") or ""
 local running = (state:match("running=(%d)") == "1")
@@ -36,8 +34,6 @@ local misses = tonumber(metrics.dns_cache_misses or "0") or 0
 local hit_rate = (hits + misses > 0) and string.format("%.1f%%", hits * 100 / (hits + misses)) or "-"
 metrics.cache_hit_rate = hit_rate
 
-local is_proxy = (metrics.dns_mode == "proxy")
-
 local function classify(body)
 	if body:find("失败") or body:find("错误") or body:find("超时") or body:find("不通") then
 		return "ld-warn"
@@ -47,7 +43,6 @@ local function classify(body)
 	return "ld-info"
 end
 
-local probe_url = disp.build_url("admin", "services", "linuxdo", "probe")
 local cfg_url   = disp.build_url("admin", "services", "linuxdo", "config")
 local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
 -%>
@@ -88,7 +83,6 @@ local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
 
 <div class="ld-page">
 	<div class="ld-actions">
-		<button class="btn" onclick="fetch('<%=probe_url%>').then(function(r){return r.json()}).then(function(){alert('<%=translate("已触发解析，几秒后刷新页面")%>')})"><%=translate("立即解析")%></button>
 		<a class="btn" href="<%=log_url%>"><%=translate("查看/清空日志")%></a>
 		<a class="btn" href="<%=cfg_url%>"><%=translate("返回配置")%></a>
 	</div>
@@ -100,7 +94,7 @@ local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
 		</div>
 		<div class="ld-card">
 			<div class="ld-label"><%=translate("工作模式")%></div>
-			<div class="ld-value"><%=is_proxy and translate("DNS 代理接管") or translate("hosts 写入")%></div>
+			<div class="ld-value"><%=translate("DNS 代理接管")%></div>
 		</div>
 		<div class="ld-card">
 			<div class="ld-label"><%=translate("缓存命中率")%></div>
@@ -115,18 +109,13 @@ local log_url   = disp.build_url("admin", "services", "linuxdo", "log")
 	<div class="ld-card">
 		<div class="ld-title"><%=translate("运行指标")%></div>
 		<div class="ld-metrics">
-		<% for _, k in ipairs({ "enabled", "running", "dns_mode", "dns_listen", "dns_port", "dns_prefer_ipv6", "dns_workers", "managed_domain", "dns_cache_hits", "dns_cache_misses", "dns_cache_negative", "dns_cache_entries", "cache_hit_rate", "last", "checked", "domains", "hosts_path", "log_path", "interval", "check_interval", "doh_endpoint" }) do %>
+		<% for _, k in ipairs({ "enabled", "running", "dns_mode", "dns_listen", "dns_port", "dns_prefer_ipv6", "dns_workers", "managed_domain", "dns_cache_hits", "dns_cache_misses", "dns_cache_negative", "dns_cache_entries", "cache_hit_rate", "last", "log_path", "doh_endpoint" }) do %>
 			<div class="ld-metric">
 				<div class="ld-k"><%=k%></div>
 				<div class="ld-v"><%=esc(metrics[k] or "-")%></div>
 			</div>
 		<% end %>
 		</div>
-	</div>
-
-	<div class="ld-card">
-		<div class="ld-title"><%=translate("当前 hosts 记录块")%></div>
-		<pre class="ld-code"><%=hosts ~= "" and esc(hosts) or translate("（尚未写入）")%></pre>
 	</div>
 
 	<div class="ld-card">

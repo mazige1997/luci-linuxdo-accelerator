@@ -1,8 +1,8 @@
 #!/bin/sh
 # 配置迁移兜底：
-# 1) 旧配置里三个 section 都叫 main 会让 LuCI 24.10 的 CBI 枚举落空，
+# 1) 旧配置里 section 都叫 main 会让 LuCI 24.10 的 CBI 枚举落空，
 #    这里按 type 重命名成唯一 id（保留用户已有 option 值）。
-# 2) 新版本新增的 option 缺项时补默认值，避免 C 端拿到空串。
+# 2) 新增 option 缺项时补默认值，避免 C 端拿到空串。
 
 cfg=/etc/config/linuxdo-accelerator
 [ -f "$cfg" ] || exit 0
@@ -19,7 +19,6 @@ rename_section() {
 
 rename_section doh doh
 rename_section dns dns
-rename_section hosts hosts
 
 ensure() {
 	local key="$1" value="$2" cur
@@ -30,25 +29,13 @@ ensure() {
 }
 
 ensure main.enabled 0
-ensure main.mode both
-ensure main.interval 120
-ensure main.check_interval 5
-ensure main.start_delay 10
-ensure main.reload_dnsmasq 1
 ensure main.log_path /tmp/linuxdo-accelerator.log
 ensure main.log_days 3
 ensure doh.timeout 4
-ensure doh.samples 2
-ensure doh.max_candidates 8
-ensure doh.ech_fallback jsdelivr.com
-ensure dns.mode proxy
 ensure dns.listen 127.0.0.1
 ensure dns.port 5353
 ensure dns.prefer_ipv6 0
 ensure dns.workers 4
-ensure hosts.path /etc/hosts
-ensure hosts.backup 1
-ensure hosts.entries 2
 
 [ "$changed" -eq 1 ] && uci commit linuxdo-accelerator >/dev/null 2>&1
 

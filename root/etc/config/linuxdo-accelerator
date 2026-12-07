@@ -1,10 +1,5 @@
 config general 'main'
 	option enabled '0'
-	option mode 'both'
-	option interval '120'
-	option check_interval '5'
-	option start_delay '10'
-	option reload_dnsmasq '1'
 	option log_path '/tmp/linuxdo-accelerator.log'
 	option log_days '3'
 
@@ -13,15 +8,8 @@ config doh 'doh'
 	# 这些域名实测返回 Facebook 污染 IP（157.240.3.50 / 31.13.85.169）。
 	list endpoint 'https://aaa.ddd.oaifree.com/query-dns'
 	option timeout '4'
-	option samples '2'
-	option max_candidates '8'
-	option ech_fallback 'jsdelivr.com'
 
 config dns 'dns'
-	# 工作模式：
-	#   proxy = DNS 代理接管（推荐；返回 A/AAAA/HTTPS 含 ECH，客户端自行完成握手）
-	#   hosts = 传统 hosts 写入（客户端需自行支持 ECH，only DNS 正确性）
-	option mode 'proxy'
 	option listen '127.0.0.1'
 	option port '5353'
 	option prefer_ipv6 '0'
@@ -33,9 +21,3 @@ config dns 'dns'
 	list managed_domain '*.linux.do'
 	list managed_domain 'idcflare.com'
 	list managed_domain '*.idcflare.com'
-
-config hosts 'hosts'
-	option path '/etc/hosts'
-	option backup '1'
-	option entries '2'
-	option domains 'linux.do connect.linux.do go.linux.do lottery.linux.do webmail.linux.do nav.linux.do wiki.linux.do cdk.linux.do rate.linux.do check.linux.do hub.linux.do 2048.linux.do status.linux.do idcflare.com connect.idcflare.com'

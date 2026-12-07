@@ -27,14 +27,9 @@
 #define LOCK_PATH       "/tmp/linuxdo-accelerator.lock"
 #define DAEMON_LOCK_PATH "/tmp/linuxdo-accelerator.daemon.lock"
 #define LOG_LOCK_PATH   "/tmp/linuxdo-accelerator.log.lock"
-#define TRIGGER_PATH    "/tmp/linuxdo-accelerator.trigger"
 #define DNSMASQ_CONF    "/etc/dnsmasq.d/linuxdo-accelerator.conf"
 #define PID_PATH        "/var/run/linuxdo-accelerator.pid"
 #define STATE_PATH      "/var/run/linuxdo-accelerator.state"
-#define HOSTS_DEFAULT   "/etc/hosts"
-#define RESOLVE_CACHE   "/var/run/linuxdo-accelerator.resolved"
-#define BEGIN_MARK      "# >>> linuxdo accelerator >>> (luci-app-linuxdo-accelerator)"
-#define END_MARK        "# <<< linuxdo accelerator <<<"
 
 #define MAX_DOMAINS     64
 #define MAX_ENDPOINTS   12
@@ -43,10 +38,7 @@
 #define MAX_CFG_ITEMS   256
 #define MAX_CFG_VAL     2048
 #define MAX_LINE        1024
-#define MAX_HOSTS_BUF   131072
-#define DNS_PORT        53
 #define DNS_PROXY_PORT  5353      /* 条件转发端口：不占用 dnsmasq 的 53 */
-#define UPSTREAM_PORT   443
 
 /* DNS 代理缓存容量与上限（参考 Rust 版按 (host,type) 缓存 + TTL） */
 #define DNS_CACHE_SLOTS 256
@@ -98,7 +90,6 @@ int  dns_parse_addresses(const uint8_t *buf, size_t len, ip_list_t *out);
 /* 提取指定类型的 answer 区（NAME 重写为 0xC00C），保留完整 RDATA */
 int  dns_extract_answers(const uint8_t *buf, size_t len, uint16_t want_type,
                          uint8_t *out, size_t cap, uint32_t *min_ttl, int *count);
-int  dns_count_answers(const uint8_t *answers, size_t len);
 /* 遍历已规范化（NAME=0xC00C）的 answer 区，逐条回调 RDATA；返回匹配条数，-1=格式错 */
 int  dns_foreach_answer(const uint8_t *answers, size_t len, uint16_t want_type,
                         int (*cb)(uint16_t type, const uint8_t *rdata, size_t rdlen, void *ctx),
@@ -114,9 +105,6 @@ int  doh_query(const char *endpoint, const uint8_t *query, size_t qlen,
 /* 按端点顺序查询，返回第一个成功的响应；失败返回 -1 */
 int  doh_query_any(const char *endpoints, const char *domain, uint16_t qtype,
                    uint8_t *resp, size_t respcap, int timeout_sec, char *used, size_t usedsz);
-/* 查询 A + AAAA（IPv6 默认关闭以减小体积），并合并多个端点结果 */
-int  doh_addresses(const char *endpoints, const char *domain, ip_list_t *out,
-                   int timeout_sec, char *used, size_t usedsz);
 /* 查询 HTTPS RR，返回 ECH 配置与 hint IP */
 int  doh_https(const char *endpoints, const char *domain, ip_list_t *hints,
                uint8_t *ech, size_t echcap, size_t *echlen,
@@ -169,35 +157,7 @@ int  dns_encode_https(const char *target, uint32_t ttl, const ip_list_t *v4,
                       uint8_t *out, size_t cap);
 const char *dns_type_name(uint16_t type);
 
-/* ---------------- 网络探测 ---------------- */
-typedef struct {
-	char ip[48];
-	int  latency_ms;   /* -1 = 不通 */
-	int  samples;
-} probe_t;
-
-typedef struct {
-	probe_t item[MAX_IPS];
-	int n;
-} probe_list_t;
-
-/* TCP 443 非阻塞并发探测，samples 轮取平均；latency_ms=-1 表示全失败 */
-int  probe_ips(ip_list_t *ips, int samples, int timeout_ms, probe_list_t *out);
-void probe_sort(probe_list_t *list);
-int  probe_pick(probe_list_t *list, char out[][48], int maxn, int distinct24);
-
-/* ---------------- hosts ---------------- */
-typedef struct {
-	char domain[128];
-	char ip[MAX_IPS][48];
-	int  n;
-} domain_result_t;
-
-int  hosts_has_block(const char *path);
-int  hosts_generate_block(const domain_result_t *results, int n, char *out, size_t outsz);
-int  hosts_apply(const char *path, const char *block, int backup);
-int  hosts_restore(const char *path);
-int  hosts_read_pairs(const char *path, domain_result_t *out, int maxn);
+/* 平滑重载 dnsmasq（配置变更与条件转发写入后调用） */
 void reload_dnsmasq(void);
 
 /* ---------------- 工具 ---------------- */
@@ -214,9 +174,7 @@ int      write_file_atomic(const char *path, const void *buf, size_t len, mode_t
 char    *trim(char *s);
 int      valid_ipv4(const char *s);
 int      valid_ipv6(const char *s);
-int      same_l24(const char *a, const char *b);
 int      split_words(const char *s, char out[][256], int maxn);
-int      count_words(const char *s);
 int      acquire_lock(const char *path);
 void     release_lock(int fd);
 int      daemon_running(void);
@@ -235,9 +193,6 @@ void cmd_dnsinfo(const config_t *cfg);
 void config_dnsmasq(const config_t *cfg, int apply);   /* 写入/移除 dnsmasq 条件转发 */
 
 /* ---------------- 命令 ---------------- */
-int cmd_probe(const config_t *cfg, int force);
-int cmd_health(const config_t *cfg);
-int cmd_restore(const config_t *cfg);
 int cmd_status(const config_t *cfg);
 int cmd_clearlog(const config_t *cfg);
 int cmd_resolve(const config_t *cfg, int argc, char **argv);

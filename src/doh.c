@@ -271,37 +271,6 @@ int doh_query_any(const char *endpoints, const char *domain, uint16_t qtype,
 	return -1;
 }
 
-/* A 记录合并：同一域名在不同 DoH 端点可能给出不同线路，因此遍历全部端点
-   合并结果而不是取第一个，供后续 TCP443 测速择优。 */
-int doh_addresses(const char *endpoints, const char *domain, ip_list_t *out,
-                  int timeout_sec, char *used, size_t usedsz)
-{
-	char eps[MAX_ENDPOINTS][256];
-	int n, i, any = 0;
-	uint8_t query[512];
-	/* ★ resp 8KB 放 BSS：doh_addresses 栈上原有 8KB+512+1KB ≈ 9.5KB，
-	   超过 musl 8KB 默认栈。本函数只由 do_probe（持 LOCK_PATH 锁）单线程调用。 */
-	static uint8_t s_addr_resp[8192];
-	uint8_t *resp = s_addr_resp;
-	size_t qlen = 0;
-	char ok[1024] = {0};
-
-	if (used && usedsz) used[0] = '\0';
-	n = split_words(endpoints, eps, MAX_ENDPOINTS);
-	if (n == 0 || dns_build_query(domain, 1, query, sizeof(query), &qlen) != 0) return -1;
-	for (i = 0; i < n; i++) {
-		int r = doh_query_auto(eps[i], query, qlen, resp, 8192, timeout_sec);
-		int before = out->n;
-		if (r > 0 && dns_parse_addresses(resp, (size_t)r, out) > before) {
-			any = 1;
-			if (ok[0]) strncat(ok, ",", sizeof(ok) - strlen(ok) - 1);
-			strncat(ok, eps[i], sizeof(ok) - strlen(ok) - 1);
-		}
-	}
-	if (any && used && usedsz) snprintf(used, usedsz, "%s", ok);
-	return any ? out->n : -1;
-}
-
 int doh_https(const char *endpoints, const char *domain, ip_list_t *hints,
               uint8_t *ech, size_t echcap, size_t *echlen,
               int timeout_sec, char *used, size_t usedsz)

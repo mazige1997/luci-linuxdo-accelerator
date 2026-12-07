@@ -271,16 +271,6 @@ int valid_ipv6(const char *s)
 	return s && inet_pton(AF_INET6, s, &a) == 1;
 }
 
-int same_l24(const char *a, const char *b)
-{
-	uint32_t x, y;
-	if (!valid_ipv4(a) || !valid_ipv4(b)) return 0;
-	inet_pton(AF_INET, a, &x);
-	inet_pton(AF_INET, b, &y);
-	x = ntohl(x); y = ntohl(y);
-	return (x >> 8) == (y >> 8);
-}
-
 int split_words(const char *s, char out[][256], int maxn)
 {
 	int n = 0;
@@ -298,20 +288,6 @@ int split_words(const char *s, char out[][256], int maxn)
 		memcpy(out[n], start, len);
 		out[n][len] = '\0';
 		n++;
-	}
-	return n;
-}
-
-int count_words(const char *s)
-{
-	int n = 0;
-	const char *p = s;
-	if (!s) return 0;
-	while (*p) {
-		while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-		if (!*p) break;
-		n++;
-		while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') p++;
 	}
 	return n;
 }

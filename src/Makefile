@@ -4,7 +4,7 @@ override CFLAGS += -std=gnu99 -Wall -Wextra -pthread
 LDFLAGS ?=
 
 TARGET := linuxdo-accelerator
-OBJS := main.o util.o uci.o dns.o doh.o net.o hosts.o dnsproxy.o dnsmasq.o
+OBJS := main.o util.o uci.o dns.o doh.o dnsproxy.o dnsmasq.o
 
 all: compile
 
