@@ -28,7 +28,6 @@ int config_load(config_t *cfg, const char *path)
 	/* ★ 4KB 行缓冲放 BSS：config_load 只在启动/命令入口调用，无重入，
 	   避免嵌入式栈压力。 */
 	static char s_line[4096];
-	char *line = s_line;
 	cfg_section_t *cur = NULL;
 
 	if (!cfg) return -1;
@@ -36,8 +35,13 @@ int config_load(config_t *cfg, const char *path)
 	f = fopen(path, "r");
 	if (!f) return -1;
 
-	while (fgets(line, sizeof(line), f)) {
-		char *p = trim(line);
+	/* ★ 必须直接把数组名传给 fgets，不能用 char *line = s_line 再传 line：
+	   后者 sizeof(line)==8（指针宽度），fgets 每次只读 7 字符，"config general"
+	   被截成 "config"（p[6]=='\0'）而被当成非法行 continue，最终一行都没解析、
+	   cfg->n==0、全部回落默认值。真机实测：配置文件正确、路径正确，status 却
+	   读出 enabled=0 / doh.endpoint 空，根因即此。sizeof(数组名) 才是 4096。 */
+	while (fgets(s_line, sizeof(s_line), f)) {
+		char *p = trim(s_line);
 		char word[64], key[64], val[MAX_CFG_VAL];
 		int is_list;
 
